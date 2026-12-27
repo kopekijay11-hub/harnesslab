@@ -52,6 +52,16 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) 
         "permission_events": result.permission_events,
         "approval_events": result.approval_events,
         "checks": result.checks,
+        # Reconstruction fields (WO-002 trace schema extension): enough to
+        # rebuild the task from the trace alone.
+        "prompt": task.prompt,
+        "setup_files": task.setup_files,
+        "checks_declared": task.checks,
+        "script": task.script,
+        "required_tools": task.required_tools,
+        "write_approvals": task.write_approvals,
+        "harness": {"name": harness.name, "version": harness.version,
+                    "model": f"{harness.model.provider}:{harness.model.model_id}"},
     }
     safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in task.id)
     trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}.json")
