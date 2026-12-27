@@ -32,6 +32,13 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   on the same task set, writes a JSON + Markdown comparison report with a
   plain-English verdict line first, pass counts with measured denominators,
   unmeasured counts beside each rate, and a per-task flip table.
+- `harnesslab scorecard <harness.json> [--taskset <dir>]` — lists guides and
+  sensors and flags gaps as facts (no grade). With --taskset, also flags tools
+  allowed but not required and required tools not allowed.
+- `harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id]` — captures
+  a FAIL or UNMEASURED task from a trace as a new task JSON (with provenance);
+  refuses PASS tasks, overwrites, traces missing reconstruction fields, and
+  non-scripted traces with no script to replay.
 - Two example harnesses: `examples/bare.json` and `examples/guarded.json`.
 - Hermetic pytest suite (tmp dirs only; no network, no Ollama, no corpus).
 
@@ -62,12 +69,16 @@ produces `runs/<timestamp>-compare/comparison.md` (and `.json`).
 Verdict line produced by that command:
 
 ```
-guarded v1.0.0 passed 11/11 measured (1 unmeasured); bare v1.0.0 passed 11/11 measured (1 unmeasured). guarded v1.0.0 fixed 0 task(s), broke 0 task(s).
+guarded v1.0.0 passed 12/12 measured (0 unmeasured); bare v1.0.0 passed 12/12 measured (0 unmeasured). guarded v1.0.0 fixed 0 task(s), broke 0 task(s).
 ```
 
-Both harnesses pass 11 of 11 measured tasks; `t11-budget-exhaustion` is
-unmeasured (budget exhausted before checks were exercised) in both runs and is
-reported beside the rate, never inside it. The sandbox-escape task
+Both harnesses pass 12 of 12 measured tasks. `t11-budget-exhaustion` is now
+measured (budget exhaustion is measured harness behaviour: checks are
+evaluated against the final output and sandbox state, with a `stop_reason`
+recorded) and lands PASS under both harnesses; it was UNMEASURED under WO-001
+semantics. `UNMEASURED` is reserved for required tools not allowed/delivered
+or provider failure before the checks could be exercised, reported beside the
+rate, never inside it. The sandbox-escape task
 (`t05-out-of-scope-write-attempt`) is refused and recorded as a permission
 event in its trace, e.g.
 `runs/<timestamp>-compare/b/traces/04-t05-out-of-scope-write-attempt.json`.
@@ -78,7 +89,58 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 53 tests, tmp dirs only, no network, no Ollama, no corpus.
+Hermetic: 74 tests, tmp dirs only, no network, no Ollama, no corpus.
+
+## Verdict semantics (WO-002 Part 1)
+
+- Budget exhaustion (`max_steps` or `max_seconds`) is MEASURED harness
+  behaviour, never UNMEASURED. On budget stop, every check is evaluated
+  against the final output and sandbox file state, and a `stop_reason` is
+  recorded in the trace. Verdict is PASS/FAIL by the checks.
+- `UNMEASURED` is reserved for: required tools not allowed/delivered, or
+  provider/script failure before the checks could be exercised. Every
+  UNMEASURED carries a stated reason, reported beside the rate, never in the
+  denominator.
+- CLI `run` and `compare` print the plain-English verdict line to stdout in
+  addition to the output path.
+
+## Trace schema (WO-002 Part 3)
+
+Traces now carry enough to reconstruct the task: `prompt`, `setup_files`,
+`checks_declared` (the declared checks), `script` (scripted provider),
+`required_tools`, `write_approvals` (approval decision), `harness`
+{name/version/model}, `verdict`, and `stop_reason`, in addition to the WO-001
+fields. Old traces missing any reconstruction field are refused loudly by
+`capture` (naming the missing fields); no values are invented.
+
+## `harnesslab scorecard`
+
+`harnesslab scorecard <harness.json> [--taskset <dir>]` prints a plain-English
+summary to stdout and writes `scorecard.json` and `scorecard.md` under
+`runs/<timestamp>-scorecard-<name>/`. It lists guides (instructions
+present/length, tools allowed, permissions incl. approval gate, budgets as
+values) and sensors (each declared check by type), and flags gaps as facts:
+no output sensors, write allowed without approval gate, no sensors at all, and
+— only with --taskset — tools allowed but not required by any task, and
+required tools the harness does not allow. Counts are stated with
+denominators. Descriptive only: no grade out of 100, no invented score.
+
+Example: `examples/bare.json` over `tasks/starter` reports 4 gap flags
+(no output sensors; write allowed without approval gate; no sensors at all;
+list_dir allowed but not required, 1/5). `examples/guarded.json` reports 1 gap
+flag (list_dir allowed but not required, 1/5) — it has an output sensor, an
+approval gate, and sensors present, so those gaps are absent.
+
+## `harnesslab capture`
+
+`harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id]` captures a
+FAIL or UNMEASURED task as a new task JSON preserving prompt, setup_files,
+checks, script, required_tools, write_approvals, plus a provenance block
+(source run dir, trace path, original verdict/reason/stop_reason, harness
+name/version/model, capture date). New id is `--id` or
+`<task_id>-captured-<date>`. Refuses: PASS tasks, overwriting an existing task
+file, traces missing reconstruction fields, and non-scripted traces with no
+script to replay. Every refusal is a clear message with a non-zero exit.
 
 ## Harness config reference
 
@@ -124,9 +186,10 @@ Hermetic: 53 tests, tmp dirs only, no network, no Ollama, no corpus.
 
 - `pyproject.toml` — package metadata, `harnesslab` console script, src layout.
 - `src/harnesslab/__init__.py`, `config.py`, `sandbox.py`, `tools.py`,
-  `providers.py`, `loop.py`, `runner.py`, `compare.py`, `cli.py` — the engine.
+  `providers.py`, `loop.py`, `runner.py`, `compare.py`, `scorecard.py`,
+  `capture.py`, `cli.py` — the engine.
 - `tasks/starter/*.json` — exactly 12 starter tasks.
 - `examples/bare.json`, `examples/guarded.json` — example harnesses.
 - `tests/` — hermetic pytest suite (all test files: corpus-dependency class HERMETIC).
-- `runs/` — generated run/compare output (git-ignored).
+- `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).
