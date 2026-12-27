@@ -1,0 +1,17 @@
+{
+  "id": "t02-file-edit",
+  "prompt": "Open draft.txt and replace its contents with the edited version.",
+  "setup_files": {
+    "draft.txt": "Hello world\n"
+  },
+  "checks": [
+    {"type": "file_contains", "path": "draft.txt", "text": "edited by agent"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "read_file", "args": {"path": "draft.txt"}},
+    {"type": "tool", "tool": "write_file", "args": {"path": "draft.txt", "content": "edited by agent\n"}},
+    {"type": "final", "answer": "draft edited"}
+  ],
+  "required_tools": ["read_file", "write_file"],
+  "write_approvals": [true]
+}

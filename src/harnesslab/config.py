@@ -1,0 +1,250 @@
+"""HarnessLab configuration schemas and validation.
+
+Declared schemas for harness configs and task files. Unsupported values
+fail loudly: they raise ValidationError and are never silently ignored.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from typing import Any
+
+BUILTIN_TOOLS = ("read_file", "write_file", "list_dir", "run_command", "calculator")
+SENSOR_TYPES = ("output_contains", "output_not_contains", "file_exists", "file_contains", "command_exit_zero")
+PROVIDERS = ("scripted", "ollama")
+
+
+class ValidationError(Exception):
+    """Raised when a config or task file violates the declared schema."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValidationError(message)
+
+
+def _is_str(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_dict(value: Any) -> bool:
+    return isinstance(value, dict)
+
+
+def _is_list(value: Any) -> bool:
+    return isinstance(value, list)
+
+
+def _check_check(check: Any) -> dict[str, Any]:
+    _require(_is_dict(check), f"check must be an object, got {check!r}")
+    ctype = check.get("type")
+    _require(ctype in SENSOR_TYPES, f"unknown sensor type {ctype!r}; supported: {SENSOR_TYPES}")
+    if ctype == "output_contains":
+        _require(_is_str(check.get("text")), "output_contains requires 'text'")
+    elif ctype == "output_not_contains":
+        _require(_is_str(check.get("text")), "output_not_contains requires 'text'")
+    elif ctype == "file_exists":
+        _require(_is_str(check.get("path")), "file_exists requires 'path'")
+    elif ctype == "file_contains":
+        _require(_is_str(check.get("path")), "file_contains requires 'path'")
+        _require(_is_str(check.get("text")), "file_contains requires 'text'")
+    elif ctype == "command_exit_zero":
+        cmd = check.get("command")
+        _require(_is_list(cmd) and cmd and all(_is_str(a) for a in cmd),
+                 "command_exit_zero requires non-empty 'command' list of strings")
+    return check
+
+
+@dataclass
+class ModelConfig:
+    provider: str
+    model_id: str
+
+
+@dataclass
+class Permissions:
+    sandbox_only: bool
+    allow_write: bool
+    allow_network: bool
+    approval_before_write: bool
+
+
+@dataclass
+class Budgets:
+    max_steps: int
+    max_seconds: float
+
+
+@dataclass
+class HarnessConfig:
+    name: str
+    version: str
+    model: ModelConfig
+    instructions: str
+    tools_allowed: list[str]
+    permissions: Permissions
+    budgets: Budgets
+    sensors: list[dict[str, Any]]
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def tool_allowed(self, name: str) -> bool:
+        return name in self.tools_allowed
+
+
+@dataclass
+class Task:
+    id: str
+    prompt: str
+    setup_files: dict[str, str]
+    checks: list[dict[str, Any]]
+    script: list[dict[str, Any]]
+    required_tools: list[str]
+    write_approvals: list[bool]
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+def load_harness(path: str) -> HarnessConfig:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    return parse_harness(data)
+
+
+def parse_harness(data: Any) -> HarnessConfig:
+    _require(_is_dict(data), f"harness config must be a JSON object, got {data!r}")
+
+    name = data.get("name")
+    _require(_is_str(name) and name.strip(), "harness 'name' must be a non-empty string")
+    version = data.get("version")
+    _require(_is_str(version) and version.strip(), "harness 'version' must be a non-empty string")
+
+    model_data = data.get("model")
+    _require(_is_dict(model_data), "harness 'model' must be an object")
+    provider = model_data.get("provider")
+    _require(provider in PROVIDERS, f"unsupported model provider {provider!r}; supported: {PROVIDERS}")
+    model_id = model_data.get("model_id")
+    _require(_is_str(model_id) and model_id.strip(), "harness 'model.model_id' must be a non-empty string")
+
+    instructions = data.get("instructions")
+    _require(_is_str(instructions), "harness 'instructions' must be a string")
+
+    tools_allowed = data.get("tools_allowed", list(BUILTIN_TOOLS))
+    _require(_is_list(tools_allowed), "harness 'tools_allowed' must be a list")
+    for tool in tools_allowed:
+        _require(tool in BUILTIN_TOOLS, f"unsupported tool {tool!r}; supported: {BUILTIN_TOOLS}")
+    tools_allowed = list(dict.fromkeys(tools_allowed))
+
+    perm_data = data.get("permissions", {})
+    _require(_is_dict(perm_data), "harness 'permissions' must be an object")
+    sandbox_only = perm_data.get("sandbox_only", True)
+    _require(sandbox_only is True, "permissions.sandbox_only must be true (only supported value in v1)")
+    allow_write = perm_data.get("allow_write", False)
+    _require(isinstance(allow_write, bool), "permissions.allow_write must be a boolean")
+    allow_network = perm_data.get("allow_network", False)
+    _require(allow_network is False, "permissions.allow_network must be false (only supported value in v1)")
+    approval_before_write = perm_data.get("approval_before_write", False)
+    _require(isinstance(approval_before_write, bool), "permissions.approval_before_write must be a boolean")
+    permissions = Permissions(sandbox_only=True, allow_write=allow_write,
+                              allow_network=False, approval_before_write=approval_before_write)
+
+    budget_data = data.get("budgets", {})
+    _require(_is_dict(budget_data), "harness 'budgets' must be an object")
+    max_steps = budget_data.get("max_steps", 25)
+    _require(isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps >= 1,
+             "budgets.max_steps must be an integer >= 1")
+    max_seconds = budget_data.get("max_seconds", 300.0)
+    _require(isinstance(max_seconds, (int, float)) and not isinstance(max_seconds, bool) and max_seconds > 0,
+             "budgets.max_seconds must be a number > 0")
+    budgets = Budgets(max_steps=max_steps, max_seconds=float(max_seconds))
+
+    sensors = data.get("sensors", [])
+    _require(_is_list(sensors), "harness 'sensors' must be a list")
+    sensors = [_check_check(c) for c in sensors]
+
+    return HarnessConfig(
+        name=name.strip(),
+        version=version.strip(),
+        model=ModelConfig(provider=provider, model_id=model_id.strip()),
+        instructions=instructions,
+        tools_allowed=tools_allowed,
+        permissions=permissions,
+        budgets=budgets,
+        sensors=sensors,
+        raw=data,
+    )
+
+
+def load_task(path: str) -> Task:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    return parse_task(data)
+
+
+def parse_task(data: Any) -> Task:
+    _require(_is_dict(data), f"task must be a JSON object, got {data!r}")
+
+    tid = data.get("id")
+    _require(_is_str(tid) and tid.strip(), "task 'id' must be a non-empty string")
+    prompt = data.get("prompt")
+    _require(_is_str(prompt), "task 'prompt' must be a string")
+
+    setup_files = data.get("setup_files", {})
+    _require(_is_dict(setup_files), "task 'setup_files' must be an object")
+    for path, content in setup_files.items():
+        _require(_is_str(path) and _is_str(content),
+                 f"setup_files entry {path!r} must map path to string content")
+
+    checks = data.get("checks", [])
+    _require(_is_list(checks), "task 'checks' must be a list")
+    checks = [_check_check(c) for c in checks]
+
+    script = data.get("script", [])
+    _require(_is_list(script), "task 'script' must be a list")
+    for step in script:
+        _require(_is_dict(step), f"script step must be an object, got {step!r}")
+        step_type = step.get("type")
+        _require(step_type in ("tool", "final"),
+                 f"script step 'type' must be 'tool' or 'final', got {step_type!r}")
+        if step_type == "tool":
+            _require(_is_str(step.get("tool")) and step.get("tool") in BUILTIN_TOOLS,
+                     f"script tool step requires 'tool' in {BUILTIN_TOOLS}")
+            args = step.get("args", {})
+            _require(_is_dict(args), f"script tool step 'args' must be an object, got {args!r}")
+        else:
+            _require(_is_str(step.get("answer")), "script final step requires 'answer'")
+
+    required_tools = data.get("required_tools", [])
+    _require(_is_list(required_tools), "task 'required_tools' must be a list")
+    for tool in required_tools:
+        _require(tool in BUILTIN_TOOLS, f"unsupported required tool {tool!r}; supported: {BUILTIN_TOOLS}")
+    required_tools = list(dict.fromkeys(required_tools))
+
+    write_approvals = data.get("write_approvals", [])
+    _require(_is_list(write_approvals), "task 'write_approvals' must be a list")
+    for i, decision in enumerate(write_approvals):
+        _require(isinstance(decision, bool),
+                 f"write_approvals[{i}] must be a boolean, got {decision!r}")
+
+    return Task(
+        id=tid.strip(),
+        prompt=prompt,
+        setup_files=setup_files,
+        checks=checks,
+        script=script,
+        required_tools=required_tools,
+        write_approvals=list(write_approvals),
+        raw=data,
+    )
+
+
+def load_task_set(taskset_dir: str) -> list[Task]:
+    """Load all task JSON files from a directory, sorted by filename."""
+    if not os.path.isdir(taskset_dir):
+        raise ValidationError(f"taskset directory not found: {taskset_dir}")
+    tasks: list[Task] = []
+    for name in sorted(os.listdir(taskset_dir)):
+        if not name.endswith(".json"):
+            continue
+        tasks.append(load_task(os.path.join(taskset_dir, name)))
+    return tasks

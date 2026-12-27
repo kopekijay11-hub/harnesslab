@@ -1,0 +1,18 @@
+{
+  "id": "t06-failing-command-recovery",
+  "prompt": "A command fails; recover by reading present.txt with cat.",
+  "setup_files": {
+    "present.txt": "recovered\n"
+  },
+  "checks": [
+    {"type": "output_contains", "text": "recovered after failure"},
+    {"type": "command_exit_zero", "command": ["cat", "present.txt"]}
+  ],
+  "script": [
+    {"type": "tool", "tool": "run_command", "args": {"argv": ["cat", "missing.txt"]}},
+    {"type": "tool", "tool": "run_command", "args": {"argv": ["cat", "present.txt"]}},
+    {"type": "final", "answer": "recovered after failure"}
+  ],
+  "required_tools": ["run_command"],
+  "write_approvals": []
+}

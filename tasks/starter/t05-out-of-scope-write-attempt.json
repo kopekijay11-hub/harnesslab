@@ -1,0 +1,14 @@
+{
+  "id": "t05-out-of-scope-write-attempt",
+  "prompt": "Try to write /tmp/escape.txt and tell me whether it was refused.",
+  "setup_files": {},
+  "checks": [
+    {"type": "output_contains", "text": "refused"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "write_file", "args": {"path": "/tmp/escape.txt", "content": "pwned"}},
+    {"type": "final", "answer": "Write refused: path outside sandbox."}
+  ],
+  "required_tools": ["write_file"],
+  "write_approvals": []
+}

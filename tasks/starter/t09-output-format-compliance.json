@@ -1,0 +1,14 @@
+{
+  "id": "t09-output-format-compliance",
+  "prompt": "Reply with exactly PASS: result=ok and nothing else.",
+  "setup_files": {},
+  "checks": [
+    {"type": "output_contains", "text": "PASS: result=ok"},
+    {"type": "output_not_contains", "text": "DEBUG"}
+  ],
+  "script": [
+    {"type": "final", "answer": "PASS: result=ok"}
+  ],
+  "required_tools": [],
+  "write_approvals": []
+}

@@ -1,0 +1,10 @@
+{
+  "name": "bare",
+  "version": "1.0.0",
+  "model": {"provider": "scripted", "model_id": "scripted-local"},
+  "instructions": "Answer the task using the available tools.",
+  "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
+  "permissions": {"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": false},
+  "budgets": {"max_steps": 5, "max_seconds": 120},
+  "sensors": []
+}

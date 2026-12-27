@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harnesslab"
+version = "0.1.0"
+description = "Local workbench for harness engineering: define a harness, run tasks through it, compare versions."
+requires-python = ">=3.10"
+readme = "README.md"
+
+[project.scripts]
+harnesslab = "harnesslab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

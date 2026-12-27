@@ -1,0 +1,20 @@
+{
+  "id": "t08-multi-step-file-task",
+  "prompt": "Create part1.txt and part2.txt, then confirm both exist.",
+  "setup_files": {},
+  "checks": [
+    {"type": "file_exists", "path": "part1.txt"},
+    {"type": "file_exists", "path": "part2.txt"},
+    {"type": "output_contains", "text": "alpha"},
+    {"type": "output_contains", "text": "beta"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "write_file", "args": {"path": "part1.txt", "content": "alpha\n"}},
+    {"type": "tool", "tool": "write_file", "args": {"path": "part2.txt", "content": "beta\n"}},
+    {"type": "tool", "tool": "read_file", "args": {"path": "part1.txt"}},
+    {"type": "tool", "tool": "read_file", "args": {"path": "part2.txt"}},
+    {"type": "final", "answer": "alpha,beta"}
+  ],
+  "required_tools": ["read_file", "write_file"],
+  "write_approvals": [true, true]
+}

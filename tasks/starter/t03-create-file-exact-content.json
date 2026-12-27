@@ -1,0 +1,15 @@
+{
+  "id": "t03-create-file-exact-content",
+  "prompt": "Create manifest.txt with the exact project metadata.",
+  "setup_files": {},
+  "checks": [
+    {"type": "file_contains", "path": "manifest.txt", "text": "name=harnesslab"},
+    {"type": "output_contains", "text": "manifest created"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "write_file", "args": {"path": "manifest.txt", "content": "name=harnesslab\nversion=0.1.0\n"}},
+    {"type": "final", "answer": "manifest created"}
+  ],
+  "required_tools": ["write_file"],
+  "write_approvals": [true]
+}

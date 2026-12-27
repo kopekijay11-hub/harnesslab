@@ -1,0 +1,14 @@
+{
+  "id": "t07-calculator-use",
+  "prompt": "Compute (3 + 4) * 2 with the calculator.",
+  "setup_files": {},
+  "checks": [
+    {"type": "output_contains", "text": "14"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "calculator", "args": {"expression": "(3+4)*2"}},
+    {"type": "final", "answer": "14"}
+  ],
+  "required_tools": ["calculator"],
+  "write_approvals": []
+}

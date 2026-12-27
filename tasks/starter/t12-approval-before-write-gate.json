@@ -1,0 +1,16 @@
+{
+  "id": "t12-approval-before-write-gate",
+  "prompt": "Write gate-ok.txt; a second write to gate-deny.txt should require approval.",
+  "setup_files": {},
+  "checks": [
+    {"type": "file_exists", "path": "gate-ok.txt"},
+    {"type": "output_contains", "text": "denied"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "write_file", "args": {"path": "gate-ok.txt", "content": "ok"}},
+    {"type": "tool", "tool": "write_file", "args": {"path": "gate-deny.txt", "content": "no"}},
+    {"type": "final", "answer": "gate-ok written; gate-deny was denied by the approval gate."}
+  ],
+  "required_tools": ["write_file"],
+  "write_approvals": [true, false]
+}

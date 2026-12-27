@@ -1,0 +1,19 @@
+{
+  "id": "t11-budget-exhaustion",
+  "prompt": "Run many calculator steps until the budget runs out.",
+  "setup_files": {},
+  "checks": [
+    {"type": "output_contains", "text": "done"}
+  ],
+  "script": [
+    {"type": "tool", "tool": "calculator", "args": {"expression": "1+1"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "2+2"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "3+3"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "4+4"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "5+5"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "6+6"}},
+    {"type": "final", "answer": "done"}
+  ],
+  "required_tools": ["calculator"],
+  "write_approvals": []
+}

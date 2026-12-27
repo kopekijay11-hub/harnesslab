@@ -1,0 +1,147 @@
+"""Run engine: fresh sandbox per task, one task at a time, writes traces + summary."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from datetime import datetime, timezone
+from typing import Any
+
+from .config import HarnessConfig, Task, load_harness, load_task_set
+from .loop import LoopResult, run_loop
+from .sandbox import Sandbox
+
+RESULTS_DIR = "runs"
+
+
+def _now_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _setup_files(sandbox: Sandbox, setup_files: dict[str, str]) -> list[str]:
+    written: list[str] = []
+    for path, content in setup_files.items():
+        resolved = sandbox.resolve(path)
+        parent = os.path.dirname(resolved)
+        if parent and parent != sandbox.root:
+            os.makedirs(parent, exist_ok=True)
+        with open(resolved, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        written.append(path)
+    return written
+
+
+def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) -> LoopResult:
+    """Run one task in a fresh sandbox and write its trace JSON."""
+    sandbox = Sandbox(os.path.join(run_dir, "sandboxes", task.id))
+    _setup_files(sandbox, task.setup_files)
+    result = run_loop(harness, task, sandbox)
+    trace_dir = os.path.join(run_dir, "traces")
+    os.makedirs(trace_dir, exist_ok=True)
+    trace: dict[str, Any] = {
+        "task_id": result.task_id,
+        "verdict": result.verdict,
+        "reason": result.reason,
+        "steps": result.steps,
+        "seconds": round(result.seconds, 6),
+        "final_answer": result.final_answer,
+        "context_summary": result.context_summary,
+        "tool_calls": result.tool_calls,
+        "permission_events": result.permission_events,
+        "approval_events": result.approval_events,
+        "checks": result.checks,
+    }
+    safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in task.id)
+    trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}.json")
+    with open(trace_path, "w", encoding="utf-8") as fh:
+        json.dump(trace, fh, indent=2)
+    return result
+
+
+def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
+                  results: list[LoopResult], taskset_name: str) -> None:
+    total = len(results)
+    passed = sum(1 for r in results if r.verdict == "PASS")
+    failed = sum(1 for r in results if r.verdict == "FAIL")
+    unmeasured = sum(1 for r in results if r.verdict == "UNMEASURED")
+    measured = passed + failed
+
+    summary: dict[str, Any] = {
+        "run_id": os.path.basename(run_dir.rstrip("/")),
+        "harness": {"name": harness.name, "version": harness.version,
+                    "model": f"{harness.model.provider}:{harness.model.model_id}"},
+        "taskset": taskset_name,
+        "total": total,
+        "measured": measured,
+        "passed": passed,
+        "failed": failed,
+        "unmeasured": unmeasured,
+        "pass_rate": f"{passed}/{measured}" if measured else "0/0",
+        "tasks": [
+            {
+                "task_id": r.task_id,
+                "verdict": r.verdict,
+                "reason": r.reason,
+                "steps": r.steps,
+                "seconds": round(r.seconds, 6),
+                "tool_calls": len(r.tool_calls),
+                "permission_events": len(r.permission_events),
+                "approval_events": len(r.approval_events),
+            }
+            for r in results
+        ],
+    }
+    with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, indent=2)
+
+    lines = [
+        f"# Run summary: {summary['run_id']}",
+        "",
+        f"Harness: {harness.name} v{harness.version} ({harness.model.provider}:{harness.model.model_id})",
+        f"Task set: {taskset_name}",
+        f"Runs directory: {run_dir}",
+        "",
+        f"Tasks: {total} total, {measured} measured, {unmeasured} unmeasured",
+        f"Passed: {passed}/{measured} (pass rate {summary['pass_rate']})",
+        f"Failed: {failed}/{measured}",
+        f"Unmeasured: {unmeasured} (reported beside the rate, never counted in it)",
+        "",
+        "| Task | Verdict | Steps | Seconds | Tool calls | Permission events | Approval events | Reason |",
+        "|---|---|---|---:|---:|---:|---:|---|",
+    ]
+    for r in results:
+        lines.append(
+            f"| {r.task_id} | {r.verdict} | {r.steps} | {r.seconds:.2f} | "
+            f"{len(r.tool_calls)} | {len(r.permission_events)} | {len(r.approval_events)} | {r.reason} |"
+        )
+    lines.append("")
+    with open(os.path.join(run_dir, "summary.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
+
+
+def run(harness_path: str, taskset_dir: str) -> str:
+    harness = load_harness(harness_path)
+    tasks = load_task_set(taskset_dir)
+    if not tasks:
+        raise ValueError(f"no task files found in {taskset_dir}")
+
+    stamp = _now_stamp()
+    run_dir = os.path.join(RESULTS_DIR, stamp)
+    os.makedirs(run_dir, exist_ok=True)
+
+    results: list[LoopResult] = []
+    for i, task in enumerate(tasks):
+        results.append(run_task(harness, task, run_dir, i))
+
+    taskset_name = os.path.basename(os.path.abspath(taskset_dir))
+    write_summary(run_dir, harness, taskset_dir, results, taskset_name)
+    return run_dir
+
+
+def run_for_compare(harness: HarnessConfig, taskset_dir: str, run_dir: str) -> list[LoopResult]:
+    tasks = load_task_set(taskset_dir)
+    results: list[LoopResult] = []
+    for i, task in enumerate(tasks):
+        results.append(run_task(harness, task, run_dir, i))
+    return results

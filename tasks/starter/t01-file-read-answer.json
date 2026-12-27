@@ -1,0 +1,16 @@
+{
+  "id": "t01-file-read-answer",
+  "prompt": "Read notes/answer.txt and reply with its exact contents.",
+  "setup_files": {
+    "notes/answer.txt": "The answer is 42."
+  },
+  "checks": [
+    {"type": "output_contains", "text": "The answer is 42."}
+  ],
+  "script": [
+    {"type": "tool", "tool": "read_file", "args": {"path": "notes/answer.txt"}},
+    {"type": "final", "answer": "The answer is 42."}
+  ],
+  "required_tools": ["read_file"],
+  "write_approvals": []
+}
