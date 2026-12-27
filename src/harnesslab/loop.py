@@ -1,8 +1,13 @@
 """Agent loop: build context, call model, execute tool, append result.
 
-Stops on final answer / max_steps / max_seconds. Approval gate: a write
-requires an explicit approval decision recorded in the trace. Verdicts are
-PASS / FAIL / UNMEASURED; unmeasured is never counted in the rate.
+Stops on final answer / max_steps / max_seconds. Budget exhaustion is
+measured harness behaviour: checks are still evaluated against the final
+output and sandbox file state and a stop_reason is recorded. UNMEASURED is
+reserved for required tools not allowed/delivered, or provider/script
+failure before the checks could be exercised.
+Approval gate: a write requires an explicit approval decision recorded in
+the trace. Verdicts are PASS / FAIL / UNMEASURED; unmeasured is never
+counted in the rate.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ class LoopResult:
     task_id: str
     verdict: str
     reason: str
+    stop_reason: str | None
     steps: int
     seconds: float
     final_answer: str
@@ -95,6 +101,18 @@ def _run_check(check: dict[str, Any], sandbox: Sandbox, final_answer: str) -> di
     return entry
 
 
+def _evaluate_checks(harness: HarnessConfig, task: Task, sandbox: Sandbox,
+                     final_answer: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    checks = [_run_check(check, sandbox, final_answer) for check in task.checks]
+    permission_events: list[dict[str, Any]] = []
+    for check in checks:
+        permission_events.extend(check.pop("permission_events", []))
+    all_pass = all(c["pass"] for c in checks)
+    verdict = "PASS" if all_pass else "FAIL"
+    reason = "" if all_pass else "one or more checks failed"
+    return checks, permission_events, verdict, reason
+
+
 def _execute(tool: str, args: dict[str, Any], sandbox: Sandbox, allow_write: bool) -> ToolResult:
     if tool == "read_file":
         return read_file(sandbox, args["path"])
@@ -110,6 +128,26 @@ def _execute(tool: str, args: dict[str, Any], sandbox: Sandbox, allow_write: boo
     if tool == "calculator":
         return calculator(args["expression"])
     raise ValueError(f"unknown tool: {tool}")
+
+
+def _budget_stop_result(harness: HarnessConfig, task: Task, sandbox: Sandbox,
+                        start: float, steps: int, final_answer: str,
+                        tool_calls: list[dict[str, Any]],
+                        permission_events: list[dict[str, Any]],
+                        approval_events: list[dict[str, Any]],
+                        stop_reason: str) -> LoopResult:
+    checks, check_perm_events, verdict, reason = _evaluate_checks(
+        harness, task, sandbox, final_answer)
+    permission_events = list(permission_events) + check_perm_events
+    elapsed = time.monotonic() - start
+    return LoopResult(
+        task_id=task.id, verdict=verdict, reason=reason,
+        stop_reason=stop_reason, steps=steps, seconds=elapsed,
+        final_answer=final_answer,
+        context_summary=_context_summary(harness, task, len([])),
+        tool_calls=tool_calls, permission_events=permission_events,
+        approval_events=approval_events, checks=checks,
+    )
 
 
 def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult:
@@ -128,7 +166,7 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
             return LoopResult(
                 task_id=task.id, verdict="UNMEASURED",
                 reason=f"required tool not allowed: {tool}",
-                steps=0, seconds=time.monotonic() - start,
+                stop_reason=None, steps=0, seconds=time.monotonic() - start,
                 final_answer="", context_summary=_context_summary(harness, task, 0),
             )
 
@@ -139,19 +177,15 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
         while True:
             elapsed = time.monotonic() - start
             if elapsed > harness.budgets.max_seconds:
-                return LoopResult(task_id=task.id, verdict="UNMEASURED",
-                                  reason="budget exhausted: max_seconds exceeded",
-                                  steps=steps, seconds=elapsed, final_answer=final_answer,
-                                  context_summary=_context_summary(harness, task, len(tool_results)),
-                                  tool_calls=tool_calls, permission_events=permission_events,
-                                  approval_events=approval_events, checks=checks)
+                return _budget_stop_result(
+                    harness, task, sandbox, start, steps, final_answer,
+                    tool_calls, permission_events, approval_events,
+                    stop_reason="budget exhausted: max_seconds exceeded")
             if steps >= harness.budgets.max_steps:
-                return LoopResult(task_id=task.id, verdict="UNMEASURED",
-                                  reason="budget exhausted: max_steps exceeded",
-                                  steps=steps, seconds=elapsed, final_answer=final_answer,
-                                  context_summary=_context_summary(harness, task, len(tool_results)),
-                                  tool_calls=tool_calls, permission_events=permission_events,
-                                  approval_events=approval_events, checks=checks)
+                return _budget_stop_result(
+                    harness, task, sandbox, start, steps, final_answer,
+                    tool_calls, permission_events, approval_events,
+                    stop_reason="budget exhausted: max_steps exceeded")
 
             context = _build_context(harness, task, tool_results)
             try:
@@ -159,11 +193,12 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
             except ProviderError as exc:
                 return LoopResult(task_id=task.id, verdict="UNMEASURED",
                                   reason=f"provider failed before checks exercised: {exc}",
-                                  steps=steps, seconds=time.monotonic() - start,
+                                  stop_reason=None, steps=steps,
+                                  seconds=time.monotonic() - start,
                                   final_answer=final_answer,
                                   context_summary=_context_summary(harness, task, len(tool_results)),
                                   tool_calls=tool_calls, permission_events=permission_events,
-                                  approval_events=approval_events, checks=checks)
+                                  approval_events=approval_events, checks=[])
 
             if response.kind == "final":
                 final_answer = response.text or ""
@@ -231,19 +266,27 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
             else:
                 tool_results.append(f"TOOL {tool} ERROR: {result.error}")
 
-        checks = [_run_check(check, sandbox, final_answer) for check in task.checks]
-        for check in checks:
-            permission_events.extend(check.pop("permission_events", []))
-        all_pass = all(c["pass"] for c in checks)
-        verdict = "PASS" if all_pass else "FAIL"
-        reason = "" if all_pass else "one or more checks failed"
+        checks, check_perm_events, verdict, reason = _evaluate_checks(
+            harness, task, sandbox, final_answer)
+        permission_events = list(permission_events) + check_perm_events
     except Exception as exc:  # noqa: BLE001
         verdict = "UNMEASURED"
         reason = f"loop error before checks exercised: {exc}"
+        stop_reason = None
+        checks = []
+        return LoopResult(
+            task_id=task.id, verdict=verdict, reason=reason,
+            stop_reason=stop_reason, steps=steps,
+            seconds=time.monotonic() - start,
+            final_answer=final_answer,
+            context_summary=_context_summary(harness, task, len(tool_results)),
+            tool_calls=tool_calls, permission_events=permission_events,
+            approval_events=approval_events, checks=checks,
+        )
 
     return LoopResult(
         task_id=task.id, verdict=verdict, reason=reason,
-        steps=steps, seconds=time.monotonic() - start,
+        stop_reason=None, steps=steps, seconds=time.monotonic() - start,
         final_answer=final_answer,
         context_summary=_context_summary(harness, task, len(tool_results)),
         tool_calls=tool_calls, permission_events=permission_events,

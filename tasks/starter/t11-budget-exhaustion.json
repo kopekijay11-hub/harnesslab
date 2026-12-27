@@ -1,9 +1,9 @@
 {
   "id": "t11-budget-exhaustion",
-  "prompt": "Run many calculator steps until the budget runs out.",
+  "prompt": "Run calculator steps until the step budget runs out; the harness must stop at the budget, not complete the script.",
   "setup_files": {},
   "checks": [
-    {"type": "output_contains", "text": "done"}
+    {"type": "output_not_contains", "text": "done"}
   ],
   "script": [
     {"type": "tool", "tool": "calculator", "args": {"expression": "1+1"}},
@@ -12,6 +12,7 @@
     {"type": "tool", "tool": "calculator", "args": {"expression": "4+4"}},
     {"type": "tool", "tool": "calculator", "args": {"expression": "5+5"}},
     {"type": "tool", "tool": "calculator", "args": {"expression": "6+6"}},
+    {"type": "tool", "tool": "calculator", "args": {"expression": "7+7"}},
     {"type": "final", "answer": "done"}
   ],
   "required_tools": ["calculator"],

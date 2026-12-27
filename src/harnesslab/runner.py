@@ -43,6 +43,7 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) 
         "task_id": result.task_id,
         "verdict": result.verdict,
         "reason": result.reason,
+        "stop_reason": result.stop_reason,
         "steps": result.steps,
         "seconds": round(result.seconds, 6),
         "final_answer": result.final_answer,
@@ -88,6 +89,7 @@ def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
                 "tool_calls": len(r.tool_calls),
                 "permission_events": len(r.permission_events),
                 "approval_events": len(r.approval_events),
+                "stop_reason": r.stop_reason,
             }
             for r in results
         ],

@@ -61,23 +61,35 @@ def test_check_failure_is_fail():
     assert result.checks[0]["pass"] is False
 
 
-def test_max_steps_exhaustion_is_unmeasured():
-    harness = parse_harness(dict(HARNESS_PASS, **{"budgets": {"max_steps": 2, "max_seconds": 60}}))
+def test_max_steps_exhaustion_is_measured():
+    harness = parse_harness(dict(HARNESS_PASS, **{"budgets": {"max_steps": 1, "max_seconds": 60}}))
     task = parse_task({
         "id": "t1", "prompt": "p", "setup_files": {},
-        "checks": [{"type": "output_contains", "text": "done"}],
+        "checks": [{"type": "output_not_contains", "text": "done"}],
         "script": [
             {"type": "tool", "tool": "read_file", "args": {"path": "a.txt"}},
             {"type": "tool", "tool": "read_file", "args": {"path": "b.txt"}},
-            {"type": "tool", "tool": "read_file", "args": {"path": "c.txt"}},
             {"type": "final", "answer": "done"},
         ],
         "required_tools": [], "write_approvals": [],
     })
     result = run_loop(harness, task, _sandbox())
-    assert result.verdict == "UNMEASURED"
-    assert "max_steps" in result.reason
-    assert result.checks == []
+    assert result.verdict == "PASS"
+    assert result.stop_reason == "budget exhausted: max_steps exceeded"
+    assert result.checks[0]["pass"] is True
+
+
+def test_max_seconds_exhaustion_is_measured():
+    harness = parse_harness(dict(HARNESS_PASS, **{"budgets": {"max_steps": 1, "max_seconds": 0.000001}}))
+    task = parse_task({
+        "id": "t1", "prompt": "p", "setup_files": {},
+        "checks": [{"type": "output_not_contains", "text": "done"}],
+        "script": [{"type": "final", "answer": "done"}],
+        "required_tools": [], "write_approvals": [],
+    })
+    result = run_loop(harness, task, _sandbox())
+    assert result.verdict in ("PASS", "FAIL")
+    assert result.stop_reason == "budget exhausted: max_seconds exceeded"
 
 
 def test_script_exhausted_without_final_is_unmeasured():

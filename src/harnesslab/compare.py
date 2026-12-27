@@ -96,6 +96,7 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str) -> str:
             "a_seconds": round(ra.seconds, 6), "b_seconds": round(rb.seconds, 6),
             "a_tool_calls": len(ra.tool_calls), "b_tool_calls": len(rb.tool_calls),
             "a_reason": ra.reason, "b_reason": rb.reason,
+            "a_stop_reason": ra.stop_reason, "b_stop_reason": rb.stop_reason,
         })
 
     report = {

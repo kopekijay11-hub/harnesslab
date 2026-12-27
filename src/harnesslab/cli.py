@@ -1,11 +1,36 @@
-"""HarnessLab CLI: `harnesslab run` and `harnesslab compare`."""
+"""HarnessLab CLI: `harnesslab run` and `harnesslab compare`.
+
+Prints the plain-English verdict line to stdout in addition to the output
+path, so a user sees the answer without opening a file.
+"""
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 
 from .compare import compare
 from .runner import run
+
+
+def _run_verdict_line(run_dir: str) -> str:
+    with open(os.path.join(run_dir, "summary.json"), "r", encoding="utf-8") as fh:
+        summary = json.load(fh)
+    harness = summary["harness"]["name"]
+    version = summary["harness"]["version"]
+    model = summary["harness"]["model"]
+    taskset = summary["taskset"]
+    return (f"{harness} v{version} ({model}) over task set {taskset}: "
+            f"passed {summary['passed']}/{summary['measured']} measured "
+            f"({summary['unmeasured']} unmeasured), "
+            f"failed {summary['failed']}/{summary['measured']} measured.")
+
+
+def _compare_verdict_line(report_dir: str) -> str:
+    with open(os.path.join(report_dir, "comparison.json"), "r", encoding="utf-8") as fh:
+        report = json.load(fh)
+    return report["verdict_line"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -13,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         print("usage: harnesslab run <harness.json> <taskset_dir>", file=sys.stderr)
         print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
+        print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
+        print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
         return 2
     command = argv[0]
     if command == "run":
@@ -20,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
             print("usage: harnesslab run <harness.json> <taskset_dir>", file=sys.stderr)
             return 2
         run_dir = run(argv[1], argv[2])
+        print(_run_verdict_line(run_dir))
         print(f"run complete: {run_dir}")
         return 0
     if command == "compare":
@@ -27,10 +55,66 @@ def main(argv: list[str] | None = None) -> int:
             print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
             return 2
         report_dir = compare(argv[1], argv[2], argv[3])
+        print(_compare_verdict_line(report_dir))
         print(f"comparison complete: {report_dir}")
         return 0
+    if command == "scorecard":
+        return _scorecard_main(argv[1:])
+    if command == "capture":
+        return _capture_main(argv[1:])
     print(f"unknown command: {command}", file=sys.stderr)
     return 2
+
+
+def _scorecard_main(argv: list[str]) -> int:
+    from .scorecard import scorecard
+    taskset_dir = None
+    if "--taskset" in argv:
+        i = argv.index("--taskset")
+        if i + 1 >= len(argv):
+            print("usage: harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
+            return 2
+        taskset_dir = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if len(argv) != 1:
+        print("usage: harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
+        return 2
+    summary = scorecard(argv[0], taskset_dir)
+    print(summary["plain_english"])
+    print(f"scorecard report: {summary['report_dir']}")
+    return 0
+
+
+def _capture_main(argv: list[str]) -> int:
+    from .capture import capture
+    out_dir = None
+    capture_id = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--out":
+            if i + 1 >= len(argv):
+                print("usage: harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+                return 2
+            out_dir = argv[i + 1]
+            i += 2
+        elif argv[i] == "--id":
+            if i + 1 >= len(argv):
+                print("usage: harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+                return 2
+            capture_id = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    positionals = [a for a in argv if not a.startswith("--")]
+    # remove the flag values we already consumed
+    positionals = [a for a in positionals if a != out_dir and a != capture_id]
+    if len(positionals) < 2:
+        print("usage: harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+        return 2
+    result = capture(positionals[0], positionals[1], out_dir, capture_id)
+    print(result["plain_english"])
+    print(f"captured: {result['task_path']}")
+    return 0
 
 
 if __name__ == "__main__":

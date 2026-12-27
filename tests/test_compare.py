@@ -72,12 +72,16 @@ def test_compare_report_shape(tmp_path, monkeypatch):
 
     assert "verdict_line" in report and report["verdict_line"].strip()
     assert md.strip().splitlines()[2].strip() == report["verdict_line"]
-    assert report["a"]["measured"] == 2
+    # A: max_steps=2 -> "unmeasured" task now stops by budget and is measured FAIL.
+    assert report["a"]["measured"] == 3
     assert report["a"]["passed"] == 1
-    assert report["a"]["failed"] == 1
-    assert report["a"]["unmeasured"] == 1
-    assert report["a"]["pass_rate"] == "1/2"
+    assert report["a"]["failed"] == 2
+    assert report["a"]["unmeasured"] == 0
+    assert report["a"]["pass_rate"] == "1/3"
+    # B: max_steps=10 -> all three tasks measured.
     assert report["b"]["measured"] == 3
+    assert report["b"]["passed"] == 2
+    assert report["b"]["failed"] == 1
     assert report["b"]["unmeasured"] == 0
     assert report["b"]["pass_rate"] == "2/3"
     assert report["fixed"] == 1
@@ -88,9 +92,10 @@ def test_compare_report_shape(tmp_path, monkeypatch):
     by_id = {row["task_id"]: row for row in report["tasks"]}
     assert by_id["passing"]["flip"] == "none"
     assert by_id["failing"]["flip"] == "none"
-    assert by_id["unmeasured"]["flip"] == "fixed"
-    assert by_id["unmeasured"]["a_verdict"] == "UNMEASURED"
+    assert by_id["unmeasured"]["a_verdict"] == "FAIL"
     assert by_id["unmeasured"]["b_verdict"] == "PASS"
+    assert by_id["unmeasured"]["flip"] == "fixed"
+    assert by_id["unmeasured"]["a_stop_reason"] == "budget exhausted: max_steps exceeded"
 
 
 def test_compare_flip_table_records_fixed_and_broke(tmp_path, monkeypatch):
@@ -121,7 +126,10 @@ def test_compare_flip_table_records_fixed_and_broke(tmp_path, monkeypatch):
     assert report["fixed"] == 1
     assert report["broke"] == 0
     assert report["b"]["unmeasured"] == 0
-    assert report["a"]["unmeasured"] == 1
+    assert report["a"]["unmeasured"] == 0
     # unmeasured is reported beside the rate, never inside it
-    assert report["a"]["pass_rate"] == "0/0"
+    assert report["a"]["pass_rate"] == "0/1"
     assert report["b"]["pass_rate"] == "1/1"
+    assert row["a_verdict"] == "FAIL"
+    assert row["b_verdict"] == "PASS"
+    assert row["a_stop_reason"] == "budget exhausted: max_steps exceeded"

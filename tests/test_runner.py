@@ -25,6 +25,11 @@ HARNESS = {
 }
 
 
+def _sandbox():
+    import tempfile
+    return Sandbox(tempfile.mkdtemp())
+
+
 def test_run_task_writes_trace_and_summary(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
     harness = parse_harness(dict(HARNESS))
@@ -43,11 +48,12 @@ def test_run_task_writes_trace_and_summary(tmp_path, monkeypatch):
     assert len(trace_files) == 1
     with open(os.path.join(run_dir, "traces", trace_files[0])) as fh:
         trace = json.load(fh)
-    for key in ("task_id", "verdict", "reason", "steps", "seconds", "final_answer",
-                "context_summary", "tool_calls", "permission_events",
+    for key in ("task_id", "verdict", "reason", "stop_reason", "steps", "seconds",
+                "final_answer", "context_summary", "tool_calls", "permission_events",
                 "approval_events", "checks"):
         assert key in trace, key
     assert trace["verdict"] == "PASS"
+    assert trace["stop_reason"] is None
 
     with open(os.path.join(run_dir, "summary.json")) as fh:
         summary = json.load(fh)
@@ -56,15 +62,16 @@ def test_run_task_writes_trace_and_summary(tmp_path, monkeypatch):
     assert summary["unmeasured"] == 0
     assert summary["pass_rate"] == "1/1"
     assert summary["measured"] == 1
+    assert summary["tasks"][0]["stop_reason"] is None
     assert os.path.exists(os.path.join(run_dir, "summary.md"))
 
 
-def test_summary_counts_unmeasured_beside_rate(tmp_path, monkeypatch):
+def test_summary_counts_budget_stop_is_measured(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
     harness = parse_harness(dict(HARNESS, **{"budgets": {"max_steps": 1, "max_seconds": 60}}))
     task = parse_task({
         "id": "t1", "prompt": "p", "setup_files": {},
-        "checks": [{"type": "output_contains", "text": "done"}],
+        "checks": [{"type": "output_not_contains", "text": "done"}],
         "script": [
             {"type": "tool", "tool": "read_file", "args": {"path": "a.txt"}},
             {"type": "tool", "tool": "read_file", "args": {"path": "b.txt"}},
@@ -76,7 +83,35 @@ def test_summary_counts_unmeasured_beside_rate(tmp_path, monkeypatch):
     os.makedirs(run_dir, exist_ok=True)
     result = runner.run_task(harness, task, run_dir, 0)
     runner.write_summary(run_dir, harness, ".", [result], "taskset")
+    assert result.verdict == "PASS"
+    assert result.stop_reason == "budget exhausted: max_steps exceeded"
+    with open(os.path.join(run_dir, "summary.json")) as fh:
+        summary = json.load(fh)
+    assert summary["passed"] == 1
+    assert summary["failed"] == 0
+    assert summary["unmeasured"] == 0
+    assert summary["measured"] == 1
+    assert summary["pass_rate"] == "1/1"
+
+
+def test_summary_counts_unmeasured_beside_rate(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
+    harness = parse_harness(dict(HARNESS))  # read_file allowed; write_file not allowed
+    task = parse_task({
+        "id": "t1", "prompt": "p", "setup_files": {},
+        "checks": [{"type": "output_contains", "text": "done"}],
+        "script": [
+            {"type": "tool", "tool": "write_file", "args": {"path": "a.txt", "content": "x"}},
+            {"type": "final", "answer": "done"},
+        ],
+        "required_tools": ["write_file"], "write_approvals": [],
+    })
+    run_dir = os.path.join(str(tmp_path), "run3")
+    os.makedirs(run_dir, exist_ok=True)
+    result = runner.run_task(harness, task, run_dir, 0)
+    runner.write_summary(run_dir, harness, ".", [result], "taskset")
     assert result.verdict == "UNMEASURED"
+    assert "required tool not allowed" in result.reason
     with open(os.path.join(run_dir, "summary.json")) as fh:
         summary = json.load(fh)
     assert summary["passed"] == 0
