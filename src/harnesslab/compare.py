@@ -201,48 +201,87 @@ class _ResultFromTrace:
         self.checks = tr.get("checks", [])
 
 
-def _run_arm(harness, taskset_dir: str, run_dir: str, *, trials: int, temperature, seed_base,
-             provider, provenance: dict[str, Any], fail_fast: int, checkpoint_path: str,
-             arm_key: str, state: dict[str, Any]) -> tuple[list, str | None]:
+def _run_unit(harness, task, run_dir: str, task_index: int, trial_index: int,
+              seed, temperature, provider, provenance, key: str, completed: set,
+              existing_trace) -> Any:
+    """Run one (task, trial, arm) unit, using a cached trace when available."""
+    if key in completed and existing_trace is not None:
+        return _ResultFromTrace(existing_trace)
+    return run_task(harness, task, run_dir, task_index, trial_index=trial_index,
+                    provider=provider, temperature=temperature, seed=seed,
+                    provenance=provenance)
+
+
+def _save_interleaved_checkpoint(state: dict, completed_a: set, completed_b: set,
+                                 checkpoint_path: str) -> None:
+    state.setdefault("arms", {}).setdefault("a", {})["completed"] = sorted(completed_a)
+    state.setdefault("arms", {}).setdefault("b", {})["completed"] = sorted(completed_b)
+    _atomic_write_json(checkpoint_path, state)
+
+
+def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: str,
+                     *, trials: int, temperature, seed_base,
+                     provider_a, provider_b, provenance_a: dict, provenance_b: dict,
+                     fail_fast: int, checkpoint_path: str, state: dict) -> tuple[list, list, str | None]:
+    """Run paired units in deterministic order: for each task index i, trial index j,
+    run arm A then arm B before advancing. Fail-fast counts consecutive provider
+    failures across the interleaved stream. Checkpoint is saved after every unit."""
     tasks = load_task_set(taskset_dir)
-    results = []
+    results_a: list = []
+    results_b: list = []
     consecutive = 0
-    aborted_reason = None
-    completed = set(state.get("arms", {}).get(arm_key, {}).get("completed", []))
+    aborted_reason: str | None = None
+    completed_a = set(state.get("arms", {}).get("a", {}).get("completed", []))
+    completed_b = set(state.get("arms", {}).get("b", {}).get("completed", []))
     for i, task in enumerate(tasks):
         for j in range(trials):
-            key = f"{task.id}::{j}"
-            if key in completed:
-                tr = _load_existing_trace(os.path.join(run_dir, "traces"), task.id, j)
-                if tr is not None:
-                    results.append(_ResultFromTrace(tr))
-                    # do not count historical failures toward fail-fast across resumed runs
-                    continue
-                # missing trace for completed key -> treat as not resumable; fallthrough to rerun
             if aborted_reason is not None:
-                results.append(_NotAttempted(task.id))
+                results_a.append(_NotAttempted(task.id))
+                results_b.append(_NotAttempted(task.id))
                 continue
             seed = seed_base + i * 100 + j if seed_base is not None else None
-            r = run_task(harness, task, run_dir, i, trial_index=j,
-                         provider=provider, temperature=temperature, seed=seed,
-                         provenance=provenance)
-            results.append(r)
-            completed.add(key)
-            state.setdefault("arms", {}).setdefault(arm_key, {})["completed"] = sorted(completed)
-            # save checkpoint atomically
-            _atomic_write_json(checkpoint_path, state)
-            if _is_provider_failure(r):
+            key_a = f"{task.id}::{j}::a"
+            key_b = f"{task.id}::{j}::b"
+            tr_a = _load_existing_trace(os.path.join(dir_a, "traces"), task.id, j)
+            tr_b = _load_existing_trace(os.path.join(dir_b, "traces"), task.id, j)
+            # --- Arm A unit ---
+            r_a = _run_unit(harness_a, task, dir_a, i, j, seed, temperature,
+                            provider_a, provenance_a, key_a, completed_a, tr_a)
+            results_a.append(r_a)
+            completed_a.add(key_a)
+            _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
+            if _is_provider_failure(r_a):
                 consecutive += 1
-                if fail_fast and consecutive >= fail_fast:
-                    aborted_reason = (
-                        f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
-                        f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
             else:
                 consecutive = 0
-    state.setdefault("arms", {}).setdefault(arm_key, {})["aborted_reason"] = aborted_reason
-    state.setdefault("arms", {}).setdefault(arm_key, {})["completed"] = sorted(completed)
+            if fail_fast and consecutive >= fail_fast:
+                aborted_reason = (
+                    f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
+                    f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
+                results_b.append(_NotAttempted(task.id))
+                completed_b.add(key_b)
+                _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
+                continue
+            # --- Arm B unit ---
+            r_b = _run_unit(harness_b, task, dir_b, i, j, seed, temperature,
+                            provider_b, provenance_b, key_b, completed_b, tr_b)
+            results_b.append(r_b)
+            completed_b.add(key_b)
+            _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
+            if _is_provider_failure(r_b):
+                consecutive += 1
+            else:
+                consecutive = 0
+            if fail_fast and consecutive >= fail_fast:
+                aborted_reason = (
+                    f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
+                    f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
+    state.setdefault("arms", {}).setdefault("a", {})["completed"] = sorted(completed_a)
+    state.setdefault("arms", {}).setdefault("b", {})["completed"] = sorted(completed_b)
+    state.setdefault("arms", {}).setdefault("a", {})["aborted_reason"] = aborted_reason
+    state.setdefault("arms", {}).setdefault("b", {})["aborted_reason"] = aborted_reason
     _atomic_write_json(checkpoint_path, state)
-    return results, aborted_reason
+    return results_a, results_b, aborted_reason
 
 
 def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
@@ -322,27 +361,15 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     os.makedirs(dir_a, exist_ok=True)
     os.makedirs(dir_b, exist_ok=True)
 
-    results_a, abort_a = _run_arm(harness_a, taskset_dir, dir_a, trials=trials,
-                                  temperature=temperature, seed_base=seed_base,
-                                  provider=provider_a, provenance=prov_a,
-                                  fail_fast=fail_fast_consecutive_unmeasured,
-                                  checkpoint_path=checkpoint_path, arm_key="a", state=state)
-    if abort_a:
-        # mark all B as not attempted
-        tasks = load_task_set(taskset_dir)
-        results_b = []
-        for task in tasks:
-            for _j in range(trials):
-                results_b.append(_NotAttempted(task.id))
-        abort_b = f"not attempted because arm A aborted: {abort_a}"
-        state.setdefault("arms", {}).setdefault("b", {})["aborted_reason"] = abort_b
-        _atomic_write_json(checkpoint_path, state)
-    else:
-        results_b, abort_b = _run_arm(harness_b, taskset_dir, dir_b, trials=trials,
-                                      temperature=temperature, seed_base=seed_base,
-                                      provider=provider_b, provenance=prov_b,
-                                      fail_fast=fail_fast_consecutive_unmeasured,
-                                      checkpoint_path=checkpoint_path, arm_key="b", state=state)
+    results_a, results_b, abort_reason = _run_interleaved(harness_a, harness_b, taskset_dir, dir_a, dir_b,
+                                                          trials=trials, temperature=temperature,
+                                                          seed_base=seed_base,
+                                                          provider_a=provider_a, provider_b=provider_b,
+                                                          provenance_a=prov_a, provenance_b=prov_b,
+                                                          fail_fast=fail_fast_consecutive_unmeasured,
+                                                          checkpoint_path=checkpoint_path, state=state)
+    abort_a = abort_reason
+    abort_b = None if not abort_reason else f"not attempted because compare aborted: {abort_reason}"
 
     report = _build_report(harness_a, harness_b, harness_a_path, harness_b_path,
                            taskset_dir, results_a, results_b, trials, temperature, seed_base,

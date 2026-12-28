@@ -169,12 +169,17 @@ def test_fail_fast_aborts_and_marks_not_attempted(tmp_path, monkeypatch):
     report = json.load(open(os.path.join(report_dir, "comparison.json")))
     assert report["aborted"] is True
     assert "fail_fast=3" in report["abort_reason"]
-    assert report["a"]["unmeasured"] == 3
-    assert report["a"]["not_attempted"] == 2
+    # Interleaved order: A-t0 fail, B-t0 fail, A-t1 fail -> abort at 3rd consecutive.
+    # Arm A: t0, t1 unmeasured; t2-t4 not attempted. Arm B: t0 unmeasured; t1-t4 not attempted.
+    assert report["a"]["unmeasured"] == 2
+    assert report["a"]["not_attempted"] == 3
     assert report["a"]["measured"] == 0
-    # A aborted -> whole compare aborted; B not attempted (no wasted trials)
-    assert report["b"]["unmeasured"] == 0
-    assert report["b"]["not_attempted"] == 5
+    assert report["b"]["unmeasured"] == 1
+    assert report["b"]["not_attempted"] == 4
+    assert report["b"]["measured"] == 0
+    # Counts balanced within one paired unit at abort.
+    assert abs(report["a"]["unmeasured"] - report["b"]["unmeasured"]) <= 1
+    assert abs(report["a"]["not_attempted"] - report["b"]["not_attempted"]) <= 1
     assert "not attempted" in report["verdict_line"].lower()
 
 
@@ -219,6 +224,60 @@ def test_checkpoint_resume_equals_uninterrupted(tmp_path, monkeypatch):
     for t1,t2 in zip(r1["tasks"], r2["tasks"]):
         for k in ("task_id","a_verdict","b_verdict","a_passed","b_passed","a_measured","b_measured","a_unmeasured","b_unmeasured","a_not_attempted","b_not_attempted","flip"):
             assert t1[k] == t2[k]
+
+
+def test_interleaved_order_proves_ab_alternation(tmp_path, monkeypatch):
+    monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path / "runs"))
+    taskset = tmp_path / "tasks"
+    taskset.mkdir()
+    for i in range(3):
+        _write_task(str(taskset), f"t{i}", [{"type":"final","answer":"ok"}])
+    ha = tmp_path / "a.json"; hb = tmp_path / "b.json"
+    ha.write_text(json.dumps(_harness("a")))
+    hb.write_text(json.dumps(_harness("b")))
+
+    order = []
+    real = compare_mod.run_task
+    def recording(harness, task, run_dir, task_index, trial_index=0, provider=None,
+                  temperature=None, seed=None, provenance=None):
+        arm = "a" if harness.name == "a" else "b"
+        order.append((arm, task.id, trial_index))
+        return real(harness, task, run_dir, task_index, trial_index=trial_index,
+                    provider=provider, temperature=temperature, seed=seed,
+                    provenance=provenance)
+    monkeypatch.setattr(compare_mod, "run_task", recording)
+    d = compare(str(ha), str(hb), str(taskset), trials=2, seed_base=99)
+    # Expected: for each task i, trial j: A then B
+    expected = []
+    for i in range(3):
+        for j in range(2):
+            expected.append(("a", f"t{i}", j))
+            expected.append(("b", f"t{i}", j))
+    assert order == expected, f"order not interleaved: {order}"
+    report = json.load(open(os.path.join(d, "comparison.json")))
+    assert report["a"]["measured"] == 6
+    assert report["b"]["measured"] == 6
+    assert report["aborted"] is False
+
+
+def test_interleaved_aggregate_equals_sequential(tmp_path, monkeypatch):
+    monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path / "runs"))
+    taskset = tmp_path / "tasks"
+    taskset.mkdir()
+    for i in range(3):
+        _write_task(str(taskset), f"t{i}", [{"type":"final","answer":"ok"}])
+    ha = tmp_path / "a.json"; hb = tmp_path / "b.json"
+    ha.write_text(json.dumps(_harness("a")))
+    hb.write_text(json.dumps(_harness("b")))
+    d = compare(str(ha), str(hb), str(taskset), trials=2, seed_base=99)
+    report = json.load(open(os.path.join(d, "comparison.json")))
+    # Scripted, no failures: aggregate identical to sequential execution.
+    assert report["a"]["passed"] == 6 and report["a"]["failed"] == 0
+    assert report["b"]["passed"] == 6 and report["b"]["failed"] == 0
+    assert report["a"]["unmeasured"] == 0 and report["b"]["unmeasured"] == 0
+    assert report["a"]["not_attempted"] == 0 and report["b"]["not_attempted"] == 0
+    assert report["fixed"] == 0 and report["broke"] == 0
+    assert report["aborted"] is False
 
 
 def test_resume_refuses_hash_mismatch(tmp_path, monkeypatch):
