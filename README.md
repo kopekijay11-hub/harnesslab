@@ -149,7 +149,9 @@ script to replay. Every refusal is a clear message with a non-zero exit (CLI pri
 
 - **Preflight (ollama only):** before trial 1, HarnessLab checks `/api/version` and `/api/tags` on the configured host, confirms the named model exists, and verifies `model.expected_digest` (or `model.digest`) when declared. Failure is a plain refusal (`preflight refused: ... No trials were attempted.`), exit code 2, no verdict-shaped run output.
 - **Fail-fast:** compare aborts after N consecutive provider-failure UNMEASURED trials (`--fail-fast N`, default 3). Remaining trials are recorded as `NOT_ATTEMPTED` (distinct from `UNMEASURED`) and the partial comparison JSON/Markdown is written with measured/unmeasured/not-attempted counts beside rates and the abort reason in the verdict line.
-- **Checkpoint/resume:** `runs/<id>-compare/checkpoint.json` is written atomically after every completed trial; traces are written per trial. `--resume <report_dir>` reuses the run dir, skips completed trial keys, and refuses when harness/taskset/config identity hashes differ.
+- **Timeout (ollama):** explicit, bounded, never infinite. Default `120.0` s (approx. 2x the max observed session-2 trial of 68.0 s). Config: `model.timeout`; CLI: `--timeout T` for `harnesslab compare`. Health check (`GET /api/version`, 5s) runs before each paired unit; unhealthy = provider-failure UNMEASURED through fail-fast. Transport retries are opt-in (`max_retries`, default 0) and recorded in trace (`provider_retries`).
+- **Interleaved paired trials:** compare runs arm A then arm B for each `(task, trial)` unit before advancing; checkpoint keys are `{task}::{trial}::{a|b}`; resume skips completed units and continues interleaved.
+- **Checkpoint/resume:** `runs/<id>-compare/checkpoint.json` is written atomically after every completed unit; traces are written per trial. `--resume <report_dir>` reuses the run dir, skips completed trial keys, and refuses when harness/taskset/config identity hashes differ.
 - **Provenance:** ollama/scripted traces and comparison reports record venue (`--venue` / `HARNESSLAB_VENUE`, default `local`), session id (`--session-id` / `HARNESSLAB_SESSION_ID`), endpoint host, ollama version, model name, actual digest, and `digest_verified` (`true`/`false`/`not-declared`). Missing values are recorded as null/not-declared with reason, never invented.
 
 ## WO-004 study (session 2, EliteDesk tower)
@@ -157,7 +159,12 @@ script to replay. Every refusal is a clear message with a non-zero exit (CLI pri
 - Real-model A/B (`llama3.1:8b`, digest `46e0c10c039e`) on `examples/wo004-arm-a.json` vs `examples/wo004-arm-b.json` over `tasks/starter`, `--trials 5 --temperature 0.7 --seed-base 20261227 --fail-fast 3 --venue tower-elitedesk`.
 - Session 1 (pre-reliability engine) is **invalid** (`120 unmeasured`) and stands in the record.
 - Session 2 study aborted by fail-fast after 3 consecutive Ollama provider timeouts on this EliteDesk: Arm A `2/32 measured` (8 unmeasured, 20 not attempted), Arm B `0/0 measured` (60 not attempted); bars verdict **no-evidence/inconclusive**. Probe gate passed before the study.
-- Report: `reports/WO-004-study.md` (bars verdict first, per-arm counts with denominators, per-task flips, provenance, honest limits, actual paths). Run dir: `runs/20261228-173612-944083-compare/`. Capture dir `tasks/captured/` empty (capture refuses non-scripted/Ollama traces; dedupe rule defined, not exercised).
+- Report: `reports/WO-004-study.md` (bars verdict first, per-arm counts with denominators, per-task flips, provenance, honest limits, actual paths). Run dir: `runs/20261228-173612-944083-compare/`. Capture dir `tasks/captured/` empty (capture now accepts Ollama FAIL traces with provenance; dedupe rule `task_id + artifact sha256` defined, not exercised on real-model traces).
+
+## WO-004.3 (preparation; no model run)
+
+- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed (was 107).
+- Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
 ## `harnesslab ui` — plain-English front door
 
