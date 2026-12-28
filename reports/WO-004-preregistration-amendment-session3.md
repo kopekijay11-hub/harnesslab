@@ -1,6 +1,6 @@
-# WO-004 pre-registration amendment — session 3 (draft)
+# WO-004 pre-registration amendment — session 3 (Colab GPU)
 
-**Status:** DRAFT. Operator go required before any session 3 trial. No model run is performed by this amendment.
+**Status:** Venue changed from `tower-elitedesk` to `colab-gpu` by operator decision (2026-12-28) before any session 3 trial. Session 3 runs on Colab (tower busy). No model run is performed by this amendment. Operator go required before any trial.
 
 Amends `reports/WO-004-preregistration.md` for session 3 only. Sessions 1-2 records stand unchanged.
 
@@ -32,10 +32,10 @@ Amends `reports/WO-004-preregistration.md` for session 3 only. Sessions 1-2 reco
 
 ### Venue / session provenance
 
-- venue: `tower-elitedesk` (EliteDesk, local Ollama `localhost:11434`)
-- session_id: fresh `uuid4()` generated at probe time, reused for the study
-- Model: `llama3.1:8b` via local Ollama; digest verified prefix `46e0c10c039e` before any trial (STOP on mismatch)
-- Ollama version and endpoint host recorded by preflight
+- Operator decision 2026-12-28: venue changed from `tower-elitedesk` to `colab-gpu` before any session 3 trial; tower is busy (OrbitAlgo USD testing). No Colab run is performed by the agent.
+- venue: `colab-gpu` (Colab GPU, T4-class; operator confirms compute-units balance >= 10 before the study, STOP if under 10)
+- session_id: fresh `uuid4()` generated at probe time, recorded in `/content/.session-id` and reused for the study; written into both arms' provenance and the comparison report/checkpoint.
+- Model: `llama3.1:8b` via Ollama on Colab; digest verified prefix `46e0c10c039e` before any trial (STOP on mismatch); Ollama version and endpoint host recorded by preflight.
 - `digest_verified`: engine-level `not-declared` (configs do not declare `expected_digest`)
 
 ## In-venue one-task probe gate (immediately before the study)
