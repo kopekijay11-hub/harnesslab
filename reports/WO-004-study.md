@@ -101,3 +101,16 @@ Arm A reached t01–t08 (40 trials: 32 measured + 8 unmeasured), then fail-fast 
 ## README study pointer
 
 Headline counts: session 2 study aborted (fail-fast, Ollama timeouts on EliteDesk); Arm A `2/32 measured` (8 unmeasured, 20 not attempted), Arm B `0/0 measured` (60 not attempted); bars verdict **no-evidence/inconclusive**; session 1 invalid `120 unmeasured` stands in record; probe gate passed; report `reports/WO-004-study.md`.
+
+## INCIDENT RECORD
+
+**Copilot dry-run (pre-session-3, not session-2 evidence):** A Copilot dry-run may have contacted tower Ollama via compare preflight, was stopped, inference unknown, no trace retained, excluded from evidence; acknowledged possible breach of the operator advance-go rule. The earlier WO-004.2 accidental local-Ollama run attempt is already disclosed in `reports/WO-004.2-report.md` (quarantined artifact `runs/20261228-075249-405933-compare/`, non-evidence). Dry-run rule going forward: dead/fake endpoint only; no real-model contact outside approved sessions.
+
+## Standing rules for session 3 (pre-registered before session 3 data)
+
+- **Floor-limited rule:** If neither bar fires and both arms pass ≤12/60, report "floor-limited" (not "no-effect"); a baseline <6 makes "hurts" impossible (stated).
+- **Missing-data least-favourable-fill rule:** For helps/hurts/flip determinations, unmeasured/not-attempted trials are filled least-favourably to the claim being tested.
+- **Disclosure:** Session 2 Arm A partial results (`2/32` measured, seen before these rules) are disclosed; these rules apply to session 3 going forward.
+- **Probe exclusion:** Probe results are kept in a separate folder and excluded from the study aggregate; the probe gate (both arms measured on t01) is a precondition, not study evidence.
+- **Resume rule:** Resume runs only not-attempted trials; never re-roll measured or unmeasured trials.
+- **Engine reference:** Distinguish the engine commit (WO-004.3 reliability engine, `4ac4f4c`) from the snapshot HEAD; report both; code is frozen at the engine commit for session 3.
