@@ -10,6 +10,7 @@ used in acceptance unless Joshua approves a real-model run.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -67,14 +68,18 @@ class OllamaProvider:
     """
 
     def __init__(self, model_id: str, host: str = "http://localhost:11434",
-                 timeout: float = 30.0, temperature: float | None = None,
-                 seed: int | None = None, expected_digest: str | None = None) -> None:
+                 timeout: float = 120.0, temperature: float | None = None,
+                 seed: int | None = None, expected_digest: str | None = None,
+                 max_retries: int = 0, retry_delay: float = 1.0) -> None:
         self.model_id = model_id
         self.host = host.rstrip("/")
         self.timeout = timeout
         self.temperature = temperature
         self.seed = seed
         self.expected_digest = expected_digest
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
+        self._last_retries = 0
 
     def preflight(self) -> dict[str, Any]:
         """Check endpoint health and model presence/digest before any trial.
@@ -134,6 +139,21 @@ class OllamaProvider:
             prov["digest_verified"] = True
         return prov
 
+    def health_check(self) -> bool:
+        """Lightweight health check: GET /api/version with a short timeout.
+
+        Returns True if the endpoint responds, False otherwise. Never raises;
+        callers treat False as unhealthy and record provider-failure UNMEASURED
+        through the existing fail-fast accounting.
+        """
+        try:
+            req = urllib.request.Request(self.host + "/api/version", method="GET")
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 5.0)) as resp:
+                resp.read()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def next(self, context: str, temperature: float | None = None,
              seed: int | None = None) -> ModelResponse:
         messages = [
@@ -162,13 +182,19 @@ class OllamaProvider:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                body = resp.read().decode("utf-8")
-        except urllib.error.URLError as exc:
-            raise ProviderError(f"ollama request failed: {exc}") from exc
-        except OSError as exc:
-            raise ProviderError(f"ollama request failed: {exc}") from exc
+        self._last_retries = 0
+        attempt = 0
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = resp.read().decode("utf-8")
+                break
+            except (urllib.error.URLError, OSError) as exc:
+                attempt += 1
+                if attempt > self.max_retries:
+                    raise ProviderError(f"ollama request failed: {exc}") from exc
+                self._last_retries = attempt
+                time.sleep(self.retry_delay)
 
         try:
             reply = json.loads(body)

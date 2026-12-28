@@ -42,6 +42,7 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
     _setup_files(sandbox, task.setup_files)
     result = run_loop(harness, task, sandbox, provider=provider,
                       temperature=temperature, seed=seed)
+    retries = getattr(provider, "_last_retries", 0)
     trace_dir = os.path.join(run_dir, "traces")
     os.makedirs(trace_dir, exist_ok=True)
     trace: dict[str, Any] = {
@@ -51,6 +52,7 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
         "stop_reason": result.stop_reason,
         "steps": result.steps,
         "seconds": round(result.seconds, 6),
+        "provider_retries": retries,
         "final_answer": result.final_answer,
         "context_summary": result.context_summary,
         "tool_calls": result.tool_calls,
@@ -168,7 +170,8 @@ def run(harness_path: str, taskset_dir: str, *, venue: str = "local",
     }
     if harness.model.provider == "ollama":
         provider = OllamaProvider(harness.model.model_id,
-                                  expected_digest=getattr(harness.model, "expected_digest", None))
+                                  expected_digest=getattr(harness.model, "expected_digest", None),
+                                  timeout=harness.model.timeout or 120.0)
         provenance.update(provider.preflight())
 
     stamp = _now_stamp()

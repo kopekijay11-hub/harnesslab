@@ -128,7 +128,7 @@ def test_compare_preflight_dead_endpoint_no_trials(tmp_path, monkeypatch):
     hb.write_text(json.dumps(_harness("b", provider="ollama", model_id="llama3.1:8b")))
     # point providers at dead port by monkeypatching _make_provider
     real_make = compare_mod._make_provider
-    def fake_make(harness, temperature):
+    def fake_make(harness, temperature, timeout=None):
         if harness.model.provider == "ollama":
             return OllamaProvider(harness.model.model_id, host="http://127.0.0.1:59999", timeout=0.2, temperature=temperature)
         return None
@@ -158,7 +158,7 @@ def test_fail_fast_aborts_and_marks_not_attempted(tmp_path, monkeypatch):
     srv = _start_server(handler)
     try:
         host = f"http://127.0.0.1:{srv.server_port}"
-        def fake_make(harness, temperature):
+        def fake_make(harness, temperature, timeout=None):
             return OllamaProvider(harness.model.model_id, host=host, timeout=1.0, temperature=temperature,
                                   expected_digest=getattr(harness.model, "expected_digest", None))
         monkeypatch.setattr(compare_mod, "_make_provider", fake_make)

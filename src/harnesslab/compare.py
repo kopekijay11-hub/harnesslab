@@ -111,10 +111,11 @@ def _task_stats(results) -> dict:
     return _stats(results)
 
 
-def _make_provider(harness, temperature: float | None):
+def _make_provider(harness, temperature: float | None, timeout: float | None = None):
     if harness.model.provider == "ollama":
         return OllamaProvider(harness.model.model_id, temperature=temperature,
-                              expected_digest=getattr(harness.model, "expected_digest", None))
+                              expected_digest=getattr(harness.model, "expected_digest", None),
+                              timeout=timeout if timeout is not None else (harness.model.timeout or 120.0))
     return None
 
 
@@ -204,9 +205,21 @@ class _ResultFromTrace:
 def _run_unit(harness, task, run_dir: str, task_index: int, trial_index: int,
               seed, temperature, provider, provenance, key: str, completed: set,
               existing_trace) -> Any:
-    """Run one (task, trial, arm) unit, using a cached trace when available."""
+    """Run one (task, trial, arm) unit, using a cached trace when available.
+    For ollama providers, a health check runs before the trial; an unhealthy
+    provider yields a provider-failure UNMEASURED result without invoking the
+    model, counted through the existing fail-fast accounting."""
     if key in completed and existing_trace is not None:
         return _ResultFromTrace(existing_trace)
+    if provider is not None and hasattr(provider, "health_check") and not provider.health_check():
+        from .loop import LoopResult
+        return LoopResult(
+            task_id=task.id, verdict="UNMEASURED",
+            reason="provider failed before checks exercised: provider unhealthy",
+            stop_reason=None, steps=0, seconds=0.0,
+            final_answer="", context_summary="",
+            tool_calls=[], permission_events=[], approval_events=[], checks=[],
+        )
     return run_task(harness, task, run_dir, task_index, trial_index=trial_index,
                     provider=provider, temperature=temperature, seed=seed,
                     provenance=provenance)
@@ -283,17 +296,18 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     _atomic_write_json(checkpoint_path, state)
     return results_a, results_b, aborted_reason
 
-
 def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             trials: int = 1, temperature: float | None = None,
-            seed_base: int = 20261227, *, fail_fast_consecutive_unmeasured: int = 3,
+            seed_base: int = 20261227, *,
+            fail_fast_consecutive_unmeasured: int = 3,
+            timeout: float | None = None,
             resume_dir: str | None = None, venue: str = "local",
             session_id: str | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
 
-    provider_a = _make_provider(harness_a, temperature)
-    provider_b = _make_provider(harness_b, temperature)
+    provider_a = _make_provider(harness_a, temperature, timeout=timeout)
+    provider_b = _make_provider(harness_b, temperature, timeout=timeout)
     session_id = session_id or str(uuid.uuid4())
     prov_a = _provenance_for(harness_a, provider_a, venue, session_id)
     prov_b = _provenance_for(harness_b, provider_b, venue, session_id)

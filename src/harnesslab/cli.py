@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "compare":
             if len(argv) < 4:
                 print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
-                print("       [--trials K] [--temperature T] [--seed-base N] [--fail-fast N] [--resume DIR] [--venue NAME] [--session-id ID]", file=sys.stderr)
+                print("       [--trials K] [--temperature T] [--seed-base N] [--fail-fast N] [--timeout T] [--resume DIR] [--venue NAME] [--session-id ID]", file=sys.stderr)
                 return 2
             harness_a = argv[1]
             harness_b = argv[2]
@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             temperature = None
             seed_base = 20261227
             fail_fast = 3
+            timeout = None
             resume_dir = None
             venue = os.environ.get("HARNESSLAB_VENUE", "local")
             session_id = os.environ.get("HARNESSLAB_SESSION_ID")
@@ -81,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
                     temperature = float(rest[i + 1]); i += 2
                 elif rest[i] == "--seed-base" and i + 1 < len(rest):
                     seed_base = int(rest[i + 1]); i += 2
+                elif rest[i] == "--timeout" and i + 1 < len(rest):
+                    timeout = float(rest[i + 1]); i += 2
                 elif rest[i] == "--fail-fast" and i + 1 < len(rest):
                     fail_fast = int(rest[i + 1]); i += 2
                 elif rest[i] == "--resume" and i + 1 < len(rest):
@@ -96,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                                  trials=trials, temperature=temperature,
                                  seed_base=seed_base,
                                  fail_fast_consecutive_unmeasured=fail_fast,
+                                 timeout=timeout,
                                  resume_dir=resume_dir, venue=venue,
                                  session_id=session_id)
             print(_compare_verdict_line(report_dir))
