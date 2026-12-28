@@ -152,6 +152,13 @@ script to replay. Every refusal is a clear message with a non-zero exit (CLI pri
 - **Checkpoint/resume:** `runs/<id>-compare/checkpoint.json` is written atomically after every completed trial; traces are written per trial. `--resume <report_dir>` reuses the run dir, skips completed trial keys, and refuses when harness/taskset/config identity hashes differ.
 - **Provenance:** ollama/scripted traces and comparison reports record venue (`--venue` / `HARNESSLAB_VENUE`, default `local`), session id (`--session-id` / `HARNESSLAB_SESSION_ID`), endpoint host, ollama version, model name, actual digest, and `digest_verified` (`true`/`false`/`not-declared`). Missing values are recorded as null/not-declared with reason, never invented.
 
+## WO-004 study (session 2, EliteDesk tower)
+
+- Real-model A/B (`llama3.1:8b`, digest `46e0c10c039e`) on `examples/wo004-arm-a.json` vs `examples/wo004-arm-b.json` over `tasks/starter`, `--trials 5 --temperature 0.7 --seed-base 20261227 --fail-fast 3 --venue tower-elitedesk`.
+- Session 1 (pre-reliability engine) is **invalid** (`120 unmeasured`) and stands in the record.
+- Session 2 study aborted by fail-fast after 3 consecutive Ollama provider timeouts on this EliteDesk: Arm A `2/32 measured` (8 unmeasured, 20 not attempted), Arm B `0/0 measured` (60 not attempted); bars verdict **no-evidence/inconclusive**. Probe gate passed before the study.
+- Report: `reports/WO-004-study.md` (bars verdict first, per-arm counts with denominators, per-task flips, provenance, honest limits, actual paths). Run dir: `runs/20261228-173612-944083-compare/`. Capture dir `tasks/captured/` empty (capture refuses non-scripted/Ollama traces; dedupe rule defined, not exercised).
+
 ## `harnesslab ui` — plain-English front door
 
 `harnesslab ui [--port 8765]` starts a local-only web server (stdlib
