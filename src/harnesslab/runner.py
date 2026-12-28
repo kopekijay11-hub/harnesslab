@@ -82,7 +82,8 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
 
 
 def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
-                  results: list[LoopResult], taskset_name: str) -> None:
+                  results: list[LoopResult], taskset_name: str,
+                  provenance: dict[str, Any] | None = None) -> None:
     total = len(results)
     passed = sum(1 for r in results if r.verdict == "PASS")
     failed = sum(1 for r in results if r.verdict == "FAIL")
@@ -100,6 +101,7 @@ def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
         "failed": failed,
         "unmeasured": unmeasured,
         "pass_rate": f"{passed}/{measured}" if measured else "0/0",
+        "provenance": provenance,
         "tasks": [
             {
                 "task_id": r.task_id,
@@ -124,6 +126,7 @@ def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
         f"Harness: {harness.name} v{harness.version} ({harness.model.provider}:{harness.model.model_id})",
         f"Task set: {taskset_name}",
         f"Runs directory: {run_dir}",
+        f"Provenance: {json.dumps(provenance) if provenance is not None else 'null'}",
         "",
         f"Tasks: {total} total, {measured} measured, {unmeasured} unmeasured",
         f"Passed: {passed}/{measured} (pass rate {summary['pass_rate']})",
@@ -177,7 +180,7 @@ def run(harness_path: str, taskset_dir: str, *, venue: str = "local",
         results.append(run_task(harness, task, run_dir, i, provider=provider, provenance=provenance))
 
     taskset_name = os.path.basename(os.path.abspath(taskset_dir))
-    write_summary(run_dir, harness, taskset_dir, results, taskset_name)
+    write_summary(run_dir, harness, taskset_dir, results, taskset_name, provenance=provenance)
     # write provenance sidecar
     with open(os.path.join(run_dir, "provenance.json"), "w", encoding="utf-8") as fh:
         json.dump(provenance, fh, indent=2)
