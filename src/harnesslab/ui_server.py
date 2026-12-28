@@ -276,31 +276,62 @@ class HarnessLabUI:
                     continue
         dirs.sort(reverse=True)
         for _mtime, name, p in dirs:
-            entry: dict = {"run_id": name, "dir": os.path.relpath(p, root), "type": "?"}
+            entry: dict = {
+                "run_id": name,
+                "dir": os.path.relpath(p, root),
+                "type": "unreadable",
+                "readable": False,
+                "verdict_line": "",
+            }
             comp = os.path.join(p, "comparison.json")
+            sc = os.path.join(p, "scorecard.json")
             summ = os.path.join(p, "summary.json")
-            verdict_line = None
-            readable = True
             if os.path.isfile(comp):
                 try:
                     with open(comp, "r", encoding="utf-8") as fh:
                         report = json.load(fh)
-                    verdict_line = report.get("verdict_line")
                     entry["type"] = "compare"
-                except (OSError, ValueError):
-                    readable = False
+                    entry["readable"] = True
+                    entry["verdict_line"] = str(report.get("verdict_line") or "")
+                except (OSError, ValueError) as exc:
+                    entry["verdict_line"] = (
+                        "unreadable: compare run %s has invalid comparison.json (%s)" % (name, exc)
+                    )
+            elif os.path.isfile(sc):
+                try:
+                    with open(sc, "r", encoding="utf-8") as fh:
+                        report = json.load(fh)
+                    harness = report.get("harness", {}) or {}
+                    hname = str(harness.get("name", "?"))
+                    hversion = str(harness.get("version", "?"))
+                    gaps = report.get("gaps", [])
+                    gap_count = report.get("gap_count", len(gaps))
+                    entry["type"] = "scorecard"
+                    entry["readable"] = True
+                    entry["verdict_line"] = (
+                        "%s v%s scorecard: %d gap flag(s)" % (hname, hversion, gap_count)
+                    )
+                except (OSError, ValueError) as exc:
+                    entry["verdict_line"] = (
+                        "unreadable: scorecard run %s has invalid scorecard.json (%s)" % (name, exc)
+                    )
             elif os.path.isfile(summ):
                 try:
                     with open(summ, "r", encoding="utf-8") as fh:
                         summary = json.load(fh)
-                    verdict_line = _run_verdict_line_from_summary(summary)
                     entry["type"] = "run"
-                except (OSError, ValueError):
-                    readable = False
+                    entry["readable"] = True
+                    entry["verdict_line"] = _run_verdict_line_from_summary(summary)
+                except (OSError, ValueError) as exc:
+                    entry["verdict_line"] = (
+                        "unreadable: run %s has invalid summary.json (%s)" % (name, exc)
+                    )
             else:
-                readable = False
-            entry["readable"] = readable
-            entry["verdict_line"] = verdict_line if readable else "unreadable"
+                missing = [f for f in ("comparison.json", "scorecard.json", "summary.json")
+                           if not os.path.isfile(os.path.join(p, f))]
+                entry["verdict_line"] = (
+                    "unreadable: no machine-readable summary (%s missing)" % ", ".join(missing)
+                )
             entries.append(entry)
         return entries
 
@@ -747,8 +778,24 @@ PAGE_HTML = """<!DOCTYPE html>
       tasksets.forEach(function (t) {
         var label = t.name + " (" + t.task_count + " task" + (t.task_count !== 1 ? "s" : "") + ")";
         selT.add(new Option(label, t.path));
+        if (t.name === "starter") { selT.selectedIndex = selT.options.length - 1; }
       });
-      if (harnesses.length >= 2) { selB.selectedIndex = 1; }
+      // Defaults: when examples named bare and guarded exist, Harness A defaults
+      // to bare and Harness B to guarded, regardless of other variants present.
+      // Otherwise the first two distinct harnesses.
+      var bareIdx = -1, guardedIdx = -1;
+      harnesses.forEach(function (h, i) {
+        if (h.name === "bare" && bareIdx < 0) { bareIdx = i; }
+        if (h.name === "guarded" && guardedIdx < 0) { guardedIdx = i; }
+      });
+      if (bareIdx >= 0 && guardedIdx >= 0) {
+        selA.selectedIndex = bareIdx;
+        selB.selectedIndex = guardedIdx;
+      } else {
+        if (selA.options.length) { selA.selectedIndex = 0; }
+        if (selB.options.length > 1) { selB.selectedIndex = 1; }
+        else if (selB.options.length === 1) { selB.selectedIndex = 0; }
+      }
       setStatus("Ready. Pick harnesses and a task set, then press Run.");
     }).catch(function (err) {
       setError("Failed to load options: " + escapeHtml(err.message));

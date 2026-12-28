@@ -58,6 +58,17 @@ def _request(port, token, method, path, body=None):
         return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
+def _fetch(port, token, path="/"):
+    url = "http://127.0.0.1:%d%s" % (port, path)
+    headers = {"X-HarnessLab-Token": token} if token is not None else {}
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, resp.headers, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read().decode("utf-8")
+
+
 def _write_harness(root, name, provider="scripted", max_steps=None, **overrides):
     h = {
         "name": name, "version": "1",
@@ -186,7 +197,127 @@ def test_history_lists_run_and_labels_corrupt(tmp_path, monkeypatch):
     assert "corrupt-entry" in ids
     corrupt_entry = next(r for r in body["runs"] if r["run_id"] == "corrupt-entry")
     assert corrupt_entry["readable"] is False
-    assert corrupt_entry["verdict_line"] == "unreadable"
+    assert corrupt_entry["type"] == "unreadable"
+    assert corrupt_entry["verdict_line"].startswith("unreadable:")
+    assert "comparison.json" in corrupt_entry["verdict_line"]
+
+
+def _write_scorecard_dir(root, stamp, harness_name, harness_version, gap_count, gaps=None):
+    d = os.path.join(root, "runs", stamp)
+    os.makedirs(d, exist_ok=True)
+    report = {
+        "report_id": stamp,
+        "harness": {"name": harness_name, "version": harness_version,
+                    "model": "scripted:scripted-local"},
+        "gaps": gaps or [],
+        "gap_count": gap_count,
+    }
+    with open(os.path.join(d, "scorecard.json"), "w", encoding="utf-8") as fh:
+        json.dump(report, fh)
+    return d
+
+
+def _write_summary_dir(root, stamp, harness_name, harness_version, model,
+                       taskset, passed, measured, unmeasured):
+    d = os.path.join(root, "runs", stamp)
+    os.makedirs(d, exist_ok=True)
+    summary = {
+        "run_id": stamp,
+        "harness": {"name": harness_name, "version": harness_version, "model": model},
+        "taskset": taskset,
+        "total": measured,
+        "measured": measured,
+        "passed": passed,
+        "failed": measured - passed,
+        "unmeasured": unmeasured,
+        "pass_rate": "%d/%d" % (passed, measured) if measured else "0/0",
+        "tasks": [],
+    }
+    with open(os.path.join(d, "summary.json"), "w", encoding="utf-8") as fh:
+        json.dump(summary, fh)
+    return d
+
+
+def test_history_types_scorecard(tmp_path, monkeypatch):
+    _start_server(tmp_path, monkeypatch)
+    _write_scorecard_dir(tmp_path, "20260101-000000-scorecard-bare", "bare", "1.0.0", 4,
+                         ["no output sensors", "write allowed without approval gate",
+                          "no sensors at all", "tool allowed but not required by any task: list_dir"])
+    _write_scorecard_dir(tmp_path, "20260101-000001-scorecard-guarded", "guarded", "1.0.0", 1,
+                         ["tool allowed but not required by any task: list_dir"])
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    status, body = _request(port, token, "GET", "/api/history")
+    assert status == 200
+    runs = {r["run_id"]: r for r in body["runs"]}
+    bare = runs["20260101-000000-scorecard-bare"]
+    assert bare["type"] == "scorecard"
+    assert bare["readable"] is True
+    assert bare["verdict_line"] == "bare v1.0.0 scorecard: 4 gap flag(s)"
+    guarded = runs["20260101-000001-scorecard-guarded"]
+    assert guarded["type"] == "scorecard"
+    assert guarded["readable"] is True
+    assert guarded["verdict_line"] == "guarded v1.0.0 scorecard: 1 gap flag(s)"
+
+
+def test_history_types_single_run(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    _write_summary_dir(tmp_path, "20260102-000000-run", "bare", "1.0.0",
+                       "scripted:scripted-local", "starter", 12, 12, 0)
+    status, body = _request(port, token, "GET", "/api/history")
+    assert status == 200
+    runs = {r["run_id"]: r for r in body["runs"]}
+    entry = runs["20260102-000000-run"]
+    assert entry["type"] == "run"
+    assert entry["readable"] is True
+    assert entry["verdict_line"] == (
+        "bare v1.0.0 (scripted:scripted-local) over task set starter: "
+        "passed 12/12 measured (0 unmeasured), failed 0/12 measured."
+    )
+
+
+def test_history_unknown_shape_unreadable_with_reason(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    d = os.path.join(str(tmp_path / "runs"), "20260103-000000-weird")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "notes.txt"), "w", encoding="utf-8") as fh:
+        fh.write("not a run summary")
+    status, body = _request(port, token, "GET", "/api/history")
+    assert status == 200
+    entry = next(r for r in body["runs"] if r["run_id"] == "20260103-000000-weird")
+    assert entry["type"] == "unreadable"
+    assert entry["readable"] is False
+    assert entry["verdict_line"].startswith("unreadable:")
+    assert "comparison.json" in entry["verdict_line"]
+    assert "scorecard.json" in entry["verdict_line"]
+    assert "summary.json" in entry["verdict_line"]
+
+
+def test_history_corrupt_scorecard_unreadable_with_reason(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    d = os.path.join(str(tmp_path / "runs"), "20260104-000000-scorecard-bare")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "scorecard.json"), "w", encoding="utf-8") as fh:
+        fh.write("{ not valid json")
+    status, body = _request(port, token, "GET", "/api/history")
+    assert status == 200
+    entry = next(r for r in body["runs"] if r["run_id"] == "20260104-000000-scorecard-bare")
+    assert entry["type"] == "unreadable"
+    assert entry["readable"] is False
+    assert entry["verdict_line"].startswith("unreadable:")
+    assert "scorecard.json" in entry["verdict_line"]
+
+
+def test_page_ships_bare_guarded_defaults(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    _write_harness(root, "bare")
+    _write_harness(root, "guarded")
+    _write_harness(root, "decoy-variant")
+    status, headers, html = _fetch(port, token, "/")
+    assert status == 200
+    # the page's default-selection logic names bare and guarded explicitly
+    assert 'h.name === "bare"' in html, "page must default Harness A to bare"
+    assert 'h.name === "guarded"' in html, "page must default Harness B to guarded"
+    assert 't.name === "starter"' in html, "page must default task set to starter"
 
 
 def test_ollama_harness_refused_without_flag(tmp_path, monkeypatch):
