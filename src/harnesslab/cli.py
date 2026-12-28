@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 
 from .compare import compare
 from .runner import run
+from .ui_server import make_server
 
 
 def _run_verdict_line(run_dir: str) -> str:
@@ -40,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
         print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
         print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
         print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+        print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
         return 2
     command = argv[0]
     if command == "run":
@@ -62,8 +65,43 @@ def main(argv: list[str] | None = None) -> int:
         return _scorecard_main(argv[1:])
     if command == "capture":
         return _capture_main(argv[1:])
+    if command == "ui":
+        return _ui_main(argv[1:])
     print(f"unknown command: {command}", file=sys.stderr)
     return 2
+
+
+def _ui_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab ui")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="allow binding to a non-localhost host")
+    parser.add_argument("--allow-ollama", action="store_true",
+                        help="allow running ollama (real-model) harnesses from the UI")
+    args = parser.parse_args(argv)
+
+    if args.host != "127.0.0.1" and not args.allow_remote:
+        print("refusing to bind to non-localhost host without --allow-remote: "
+              "anyone who can reach the port can run tasks", file=sys.stderr)
+        return 2
+    if args.host != "127.0.0.1" and args.allow_remote:
+        print("warning: binding to non-localhost host "
+              + args.host + "; anyone who can reach the port can run tasks")
+
+    token = secrets.token_urlsafe(32)
+    httpd = make_server(args.host, args.port, token, args.allow_ollama)
+    url = "http://" + args.host + ":" + str(args.port) + "/?token=" + token
+    print("HarnessLab UI: " + url)
+    print("open the URL above; every API request carries this token")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    httpd.server_close()
+    return 0
 
 
 def _scorecard_main(argv: list[str]) -> int:
