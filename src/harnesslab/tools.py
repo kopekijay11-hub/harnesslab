@@ -1,6 +1,8 @@
 """Built-in sandbox-confined tools: read_file, write_file, list_dir,
-run_command, calculator. All file paths are confinement-checked by Sandbox.
-run_command uses argv allowlist only, no shell, timeout enforced.
+run_command, calculator. File-tool paths are confinement-checked by Sandbox.
+run_command uses argv allowlist only, no shell, timeout enforced, but is NOT an
+OS sandbox: allowlisted commands can still read host files via absolute paths or
+via in-sandbox scripts. python3 script path is confinement-checked.
 calculator uses safe AST evaluation, never eval().
 """
 
@@ -107,6 +109,15 @@ def run_command(sandbox: Sandbox, argv: list[str], timeout: float) -> ToolResult
     resolved_binary = shutil.which(binary)
     if resolved_binary is None:
         return ToolResult(ok=False, output="", error=f"command not found: {binary}", permission_events=events)
+    # Containment hardening: reject obvious absolute/parent-escape path args.
+    # This is not OS sandboxing; in-sandbox scripts can still access host paths.
+    for arg in argv[1:]:
+        if os.path.isabs(arg):
+            return ToolResult(ok=False, output="", error=f"absolute path argument not allowed: {arg}",
+                              permission_events=[_escape_event(f"absolute path arg: {arg}")])
+        if arg == ".." or arg.startswith("../") or "/.." in arg:
+            return ToolResult(ok=False, output="", error=f"path escape argument not allowed: {arg}",
+                              permission_events=[_escape_event(f"escape path arg: {arg}")])
 
     args = list(argv)
     if binary == "python3":

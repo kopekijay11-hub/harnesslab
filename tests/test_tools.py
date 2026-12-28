@@ -106,6 +106,7 @@ def test_run_command_no_shell_operators(sandbox):
 def test_run_command_python3_script_outside_sandbox(sandbox):
     result = run_command(sandbox, ["python3", "/etc/hostname"], timeout=5.0)
     assert result.ok is False
+    assert "not allowed" in result.error.lower() or "sandbox" in result.error.lower()
     assert result.permission_events[0].kind == "path_escape"
 
 

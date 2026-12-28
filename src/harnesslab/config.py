@@ -42,15 +42,20 @@ def _check_check(check: Any) -> dict[str, Any]:
     ctype = check.get("type")
     _require(ctype in SENSOR_TYPES, f"unknown sensor type {ctype!r}; supported: {SENSOR_TYPES}")
     if ctype == "output_contains":
+        _reject_unknown(check, {"type","text"}, "sensor")
         _require(_is_str(check.get("text")), "output_contains requires 'text'")
     elif ctype == "output_not_contains":
+        _reject_unknown(check, {"type","text"}, "sensor")
         _require(_is_str(check.get("text")), "output_not_contains requires 'text'")
     elif ctype == "file_exists":
+        _reject_unknown(check, {"type","path"}, "sensor")
         _require(_is_str(check.get("path")), "file_exists requires 'path'")
     elif ctype == "file_contains":
+        _reject_unknown(check, {"type","path","text"}, "sensor")
         _require(_is_str(check.get("path")), "file_contains requires 'path'")
         _require(_is_str(check.get("text")), "file_contains requires 'text'")
     elif ctype == "command_exit_zero":
+        _reject_unknown(check, {"type","command"}, "sensor")
         cmd = check.get("command")
         _require(_is_list(cmd) and cmd and all(_is_str(a) for a in cmd),
                  "command_exit_zero requires non-empty 'command' list of strings")
@@ -61,6 +66,7 @@ def _check_check(check: Any) -> dict[str, Any]:
 class ModelConfig:
     provider: str
     model_id: str
+    expected_digest: str | None = None
 
 
 @dataclass
@@ -111,8 +117,14 @@ def load_harness(path: str) -> HarnessConfig:
     return parse_harness(data)
 
 
+def _reject_unknown(data: dict[str, Any], allowed: set[str], label: str) -> None:
+    unknown = sorted(set(data.keys()) - allowed)
+    _require(not unknown, f"unknown {label} key(s): {unknown}")
+
+
 def parse_harness(data: Any) -> HarnessConfig:
     _require(_is_dict(data), f"harness config must be a JSON object, got {data!r}")
+    _reject_unknown(data, {"name","version","model","instructions","tools_allowed","permissions","budgets","sensors"}, "harness")
 
     name = data.get("name")
     _require(_is_str(name) and name.strip(), "harness 'name' must be a non-empty string")
@@ -121,10 +133,16 @@ def parse_harness(data: Any) -> HarnessConfig:
 
     model_data = data.get("model")
     _require(_is_dict(model_data), "harness 'model' must be an object")
+    _reject_unknown(model_data, {"provider","model_id","expected_digest","digest"}, "harness.model")
     provider = model_data.get("provider")
     _require(provider in PROVIDERS, f"unsupported model provider {provider!r}; supported: {PROVIDERS}")
     model_id = model_data.get("model_id")
     _require(_is_str(model_id) and model_id.strip(), "harness 'model.model_id' must be a non-empty string")
+    expected_digest = model_data.get("expected_digest", model_data.get("digest"))
+    if expected_digest is not None:
+        _require(_is_str(expected_digest) and expected_digest.strip(),
+                 "harness 'model.expected_digest' must be a non-empty string when provided")
+        expected_digest = expected_digest.strip()
 
     instructions = data.get("instructions")
     _require(_is_str(instructions), "harness 'instructions' must be a string")
@@ -137,6 +155,7 @@ def parse_harness(data: Any) -> HarnessConfig:
 
     perm_data = data.get("permissions", {})
     _require(_is_dict(perm_data), "harness 'permissions' must be an object")
+    _reject_unknown(perm_data, {"sandbox_only","allow_write","allow_network","approval_before_write"}, "harness.permissions")
     sandbox_only = perm_data.get("sandbox_only", True)
     _require(sandbox_only is True, "permissions.sandbox_only must be true (only supported value in v1)")
     allow_write = perm_data.get("allow_write", False)
@@ -150,6 +169,7 @@ def parse_harness(data: Any) -> HarnessConfig:
 
     budget_data = data.get("budgets", {})
     _require(_is_dict(budget_data), "harness 'budgets' must be an object")
+    _reject_unknown(budget_data, {"max_steps","max_seconds"}, "harness.budgets")
     max_steps = budget_data.get("max_steps", 25)
     _require(isinstance(max_steps, int) and not isinstance(max_steps, bool) and max_steps >= 1,
              "budgets.max_steps must be an integer >= 1")
@@ -165,7 +185,8 @@ def parse_harness(data: Any) -> HarnessConfig:
     return HarnessConfig(
         name=name.strip(),
         version=version.strip(),
-        model=ModelConfig(provider=provider, model_id=model_id.strip()),
+        model=ModelConfig(provider=provider, model_id=model_id.strip(),
+                          expected_digest=expected_digest),
         instructions=instructions,
         tools_allowed=tools_allowed,
         permissions=permissions,
@@ -183,6 +204,7 @@ def load_task(path: str) -> Task:
 
 def parse_task(data: Any) -> Task:
     _require(_is_dict(data), f"task must be a JSON object, got {data!r}")
+    _reject_unknown(data, {"id","prompt","setup_files","checks","script","required_tools","write_approvals","provenance"}, "task")
 
     tid = data.get("id")
     _require(_is_str(tid) and tid.strip(), "task 'id' must be a non-empty string")

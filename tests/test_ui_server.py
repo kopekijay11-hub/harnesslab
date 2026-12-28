@@ -82,6 +82,11 @@ def _write_harness(root, name, provider="scripted", max_steps=None, **overrides)
     }
     if max_steps is not None:
         h["budgets"]["max_steps"] = max_steps
+    # map convenience overrides into proper nested locations
+    if "approval_before_write" in overrides:
+        h["permissions"]["approval_before_write"] = overrides.pop("approval_before_write")
+    if "allow_write" in overrides:
+        h["permissions"]["allow_write"] = overrides.pop("allow_write")
     h.update(overrides)
     d = os.path.join(root, "examples")
     os.makedirs(d, exist_ok=True)

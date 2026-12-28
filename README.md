@@ -15,7 +15,9 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   values fail loudly, never silently ignored).
 - Built-in sandbox-confined tools: read_file, write_file, list_dir, run_command
   (argv allowlist: ls, cat, echo, python3 with an in-sandbox script; no shell;
-  timeout enforced), calculator (safe AST evaluation, never eval()).
+  timeout enforced; **not an OS sandbox** — allowlisted commands can still read
+  host files via absolute/escape args are rejected, but in-sandbox scripts run
+  with normal host FS access), calculator (safe AST evaluation, never eval()).
 - Agent loop with two providers: `scripted` (deterministic fake model driven by
   a per-task script — what tests and acceptance use) and `ollama` (HTTP to
   localhost Ollama, minimal, unit-tested with fakes only, never used for
@@ -31,7 +33,8 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
 - `harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>` — runs both
   on the same task set, writes a JSON + Markdown comparison report with a
   plain-English verdict line first, pass counts with measured denominators,
-  unmeasured counts beside each rate, and a per-task flip table.
+  unmeasured/not-attempted counts beside each rate, and a per-task flip table.
+  Options: `--trials K --temperature T --seed-base N --fail-fast N --resume DIR --venue NAME --session-id ID`.
 - `harnesslab scorecard <harness.json> [--taskset <dir>]` — lists guides and
   sensors and flags gaps as facts (no grade). With --taskset, also flags tools
   allowed but not required and required tools not allowed.
@@ -39,7 +42,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   a FAIL or UNMEASURED task from a trace as a new task JSON (with provenance);
   refuses PASS tasks, overwrites, traces missing reconstruction fields, and
   non-scripted traces with no script to replay.
-- Two example harnesses: `examples/bare.json` and `examples/guarded.json`.
+- Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` (ollama study arms; real-model runs require explicit approval).
 - Hermetic pytest suite (tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
@@ -89,7 +92,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 74 tests, tmp dirs only, no network, no Ollama, no corpus.
+Hermetic: 107+ tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -140,7 +143,14 @@ checks, script, required_tools, write_approvals, plus a provenance block
 name/version/model, capture date). New id is `--id` or
 `<task_id>-captured-<date>`. Refuses: PASS tasks, overwriting an existing task
 file, traces missing reconstruction fields, and non-scripted traces with no
-script to replay. Every refusal is a clear message with a non-zero exit.
+script to replay. Every refusal is a clear message with a non-zero exit (CLI prints `error:`/`preflight refused:`; UI returns JSON error).
+
+## Provider reliability / provenance (WO-004.2)
+
+- **Preflight (ollama only):** before trial 1, HarnessLab checks `/api/version` and `/api/tags` on the configured host, confirms the named model exists, and verifies `model.expected_digest` (or `model.digest`) when declared. Failure is a plain refusal (`preflight refused: ... No trials were attempted.`), exit code 2, no verdict-shaped run output.
+- **Fail-fast:** compare aborts after N consecutive provider-failure UNMEASURED trials (`--fail-fast N`, default 3). Remaining trials are recorded as `NOT_ATTEMPTED` (distinct from `UNMEASURED`) and the partial comparison JSON/Markdown is written with measured/unmeasured/not-attempted counts beside rates and the abort reason in the verdict line.
+- **Checkpoint/resume:** `runs/<id>-compare/checkpoint.json` is written atomically after every completed trial; traces are written per trial. `--resume <report_dir>` reuses the run dir, skips completed trial keys, and refuses when harness/taskset/config identity hashes differ.
+- **Provenance:** ollama/scripted traces and comparison reports record venue (`--venue` / `HARNESSLAB_VENUE`, default `local`), session id (`--session-id` / `HARNESSLAB_SESSION_ID`), endpoint host, ollama version, model name, actual digest, and `digest_verified` (`true`/`false`/`not-declared`). Missing values are recorded as null/not-declared with reason, never invented.
 
 ## `harnesslab ui` — plain-English front door
 
@@ -230,11 +240,12 @@ appear in the A/B dropdowns without restarting the server.
 ## Honest limits (v1)
 
 - Deterministic checks only; no LLM judge in any pass/fail path.
-- Local first: Ollama provider exists but is unexercised until Joshua approves a real-model run.
+- Local first: Ollama provider exists but is unexercised until Joshua approves a real-model run. Ollama compare/run does a preflight (endpoint reachable, model present, digest match when declared) before trial 1; preflight failure is a plain refusal with zero trials attempted.
 - `scripted` provider proves the loop; it replays a per-task script, so it is
   deterministic but not a model.
-- Sandbox confinement is per-run; paths resolving outside (including via
+- Sandbox confinement is per-run for file tools; paths resolving outside (including via
   symlink) fail closed and are recorded as permission events in the trace.
+  `run_command` is allowlisted/no-shell but not an OS sandbox (see limits).
 
 ## Files
 

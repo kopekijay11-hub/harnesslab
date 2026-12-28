@@ -209,6 +209,14 @@ class HarnessLabUI:
             max_seconds = float(body.get("max_seconds", 120))
         except (TypeError, ValueError):
             raise UiError(400, "budgets.max_steps and budgets.max_seconds must be numbers")
+        allow_write = bool(body.get("allow_write", False))
+        if "allow_write" not in body and "base_path" in body:
+            # preserve from base when builder doesn't expose the control
+            try:
+                base = self.get_harness(str(body["base_path"]))
+                allow_write = bool(base.get("allow_write", False))
+            except Exception:
+                pass
         harness = {
             "name": name,
             "version": str(body.get("version", "1.0.0")).strip(),
@@ -217,7 +225,7 @@ class HarnessLabUI:
             "tools_allowed": list(body.get("tools_allowed", [])),
             "permissions": {
                 "sandbox_only": True,
-                "allow_write": bool(body.get("allow_write", False)),
+                "allow_write": allow_write,
                 "allow_network": False,
                 "approval_before_write": bool(body.get("approval_before_write", False)),
             },

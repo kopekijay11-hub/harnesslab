@@ -32,9 +32,9 @@ A harness is a single JSON/YAML file with a declared schema:
 - name + version
 - model (provider + model id; local Ollama first, API providers later)
 - instructions (system prompt text)
-- tools allowed (from a built-in tool set: read file, write file in sandbox, run command in sandbox, calculator, web fetch — each toggleable)
+- tools allowed (from a built-in tool set: read_file, write_file, list_dir, run_command, calculator — each toggleable)
 - permissions (sandbox directory only; write yes/no; network yes/no; human approval before write yes/no)
-- budgets (max steps, max time, max tokens if reported)
+- budgets (max steps, max time)
 - sensors (output must contain / must not contain, file-exists checks, command-exit checks, JSON-schema check)
 
 ### 2. Task sets
@@ -64,7 +64,7 @@ A harness is a single JSON/YAML file with a declared schema:
 ## Hard rules (inherited, non-negotiable)
 
 - **Local first.** Runs on the EliteDesk / ProBook. Ollama local models first; no cloud spend, no API key required for v1.
-- **Sandboxed by construction.** Agent file/command access is confined to a per-run sandbox directory. A task that tries to write outside it must fail closed and be recorded as a permission event in the trace.
+- **Sandboxed by construction (file tools).** Agent file-tool access is confined to a per-run sandbox directory; path escapes fail closed and are recorded as permission events. `run_command` is allowlisted/no-shell but not an OS sandbox.
 - **Deterministic verdicts.** Pass/fail from declared checks in code. A model never grades its own homework.
 - **Structured data.** Timestamped JSON traces, declared schemas, machine-readable results block ending every report.
 - **Engagement honesty.** A task only counts as measured if the tools/checks it depends on were actually delivered and exercised; otherwise it is reported as unmeasured, beside the rate, never inside it. (Nemesis WO-031/033 lesson.)
