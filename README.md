@@ -142,6 +142,60 @@ name/version/model, capture date). New id is `--id` or
 file, traces missing reconstruction fields, and non-scripted traces with no
 script to replay. Every refusal is a clear message with a non-zero exit.
 
+## `harnesslab ui` — plain-English front door
+
+`harnesslab ui [--port 8765]` starts a local-only web server (stdlib
+http.server, no build step, no external assets or CDN) that is a front door
+over the same `run`/`compare`/`scorecard`/`capture` engine -- it never shells
+out and never reimplements verdict logic.
+
+Open the printed URL (default `http://127.0.0.1:8765/?token=<token>`), then:
+
+1. Pick harness A and harness B from the `examples/` dropdowns.
+2. Pick a task set from the `tasks/` dropdown (task counts shown).
+3. Press **Run comparison**. While running the button is disabled and plain
+   status text is shown; errors are rendered on the page in plain English.
+4. Read the results: verdict line first and largest, pass counts with measured
+   denominators and unmeasured beside each rate, per-task table with flips
+   highlighted, steps/seconds/tool-calls per harness, scorecard gap flags for
+   both harnesses, and expandable per-task traces (tool calls, permission
+   events, approval events, checks pass/fail, stop_reason).
+5. Use the **capture** button on any FAIL/UNMEASURED task row to save it into
+   `tasks/captured/` as a new eval case. No capture button appears on PASS rows.
+6. The **History** section lists past runs newest first with verdict lines;
+   selecting one reloads its comparison. Corrupt entries are labelled
+   unreadable.
+
+A **Variant builder** on the page loads an example harness, lets you edit name,
+version, instructions, approval-before-write, tools allowed, budgets, and
+sensors (add/remove output contains / not contains), and saves a new file in
+`examples/` under a slug of the name. Overwriting an existing file is refused,
+invalid values are refused with the schema's plain error, and provider/model are
+read-only in v1 so the builder cannot create an ollama harness. Saved variants
+appear in the A/B dropdowns without restarting the server.
+
+### Token, localhost, and the ollama gate
+
+- The server binds `127.0.0.1` only. A non-localhost `--host` is refused
+  unless `--allow-remote` is passed, which prints a plain-English warning that
+  anyone who can reach the port can run tasks.
+- Every launch generates one random token carried in the printed URL. Every API
+  request must present it (header `X-HarnessLab-Token` or query `?token=`),
+  compared in constant time; no token or wrong token returns 401 with a plain
+  message. This stops other web pages on the machine from driving the UI.
+- A harness whose provider is `ollama` cannot be run from the UI unless the
+  server was launched with `--allow-ollama` (default off). Without it the API
+  refuses with a plain message that real-model runs need Joshua's go-ahead and
+  the launch flag. No Ollama run happens in v1.
+
+### Honest limits
+
+- Stdlib only at runtime; deterministic verdicts only; the UI displays engine
+  verdicts, never computes its own.
+- Every number is counted from traces on disk (MEASURED) or labelled DERIVED;
+  denominators and unmeasured appear beside rates on the page too.
+- No Ollama or real-model run in this job, with or without the flag.
+
 ## Harness config reference
 
 `examples/guarded.json`:
@@ -187,7 +241,7 @@ script to replay. Every refusal is a clear message with a non-zero exit.
 - `pyproject.toml` — package metadata, `harnesslab` console script, src layout.
 - `src/harnesslab/__init__.py`, `config.py`, `sandbox.py`, `tools.py`,
   `providers.py`, `loop.py`, `runner.py`, `compare.py`, `scorecard.py`,
-  `capture.py`, `cli.py` — the engine.
+  `capture.py`, `ui_server.py`, `cli.py` — the engine plus the stdlib UI server.
 - `tasks/starter/*.json` — exactly 12 starter tasks.
 - `examples/bare.json`, `examples/guarded.json` — example harnesses.
 - `tests/` — hermetic pytest suite (all test files: corpus-dependency class HERMETIC).

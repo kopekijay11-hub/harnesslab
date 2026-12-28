@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .compare import compare as _engine_compare
 from .capture import capture as _engine_capture, CaptureError
-from .config import ValidationError, load_harness, load_task_set
+from .config import ValidationError, load_harness, load_task_set, parse_harness
 from . import runner as _runner_mod
 
 EXAMPLES_DIR = "examples"
@@ -37,6 +37,11 @@ def _now_iso() -> str:
 
 def project_root() -> str:
     return os.path.abspath(os.path.curdir)
+
+
+def _slug(name: str) -> str:
+    slug = "".join(c if c.isalnum() else "-" for c in str(name).strip().lower())
+    return slug.strip("-") or "variant"
 
 
 def _resolve_safe(path_str: str, must_exist: bool = True, must_be: str | None = None) -> str:
@@ -170,6 +175,66 @@ class HarnessLabUI:
                     "task_ids": task_ids,
                 })
         return out
+
+    # -- harness load / variant save -------------------------------------
+    def get_harness(self, path: str) -> dict:
+        resolved = _resolve_safe(path, must_be="file")
+        h = load_harness(resolved)
+        return {
+            "path": os.path.relpath(resolved, project_root()),
+            "name": h.name,
+            "version": h.version,
+            "provider": h.model.provider,
+            "model_id": h.model.model_id,
+            "instructions": h.instructions,
+            "tools_allowed": list(h.tools_allowed),
+            "allow_write": h.permissions.allow_write,
+            "approval_before_write": h.permissions.approval_before_write,
+            "max_steps": h.budgets.max_steps,
+            "max_seconds": h.budgets.max_seconds,
+            "sensors": [dict(s) for s in h.sensors],
+        }
+
+    def save_variant(self, body: dict) -> dict:
+        name = body.get("name")
+        if not name or not str(name).strip():
+            raise UiError(400, "harness name is required")
+        name = str(name).strip()
+        provider = str(body.get("provider", "scripted"))
+        if provider == "ollama":
+            raise UiError(400, "the builder cannot create an ollama harness: provider is read-only in v1")
+        model_id = str(body.get("model_id", "scripted-local"))
+        try:
+            max_steps = int(body.get("max_steps", 25))
+            max_seconds = float(body.get("max_seconds", 120))
+        except (TypeError, ValueError):
+            raise UiError(400, "budgets.max_steps and budgets.max_seconds must be numbers")
+        harness = {
+            "name": name,
+            "version": str(body.get("version", "1.0.0")).strip(),
+            "model": {"provider": provider, "model_id": model_id},
+            "instructions": body.get("instructions", ""),
+            "tools_allowed": list(body.get("tools_allowed", [])),
+            "permissions": {
+                "sandbox_only": True,
+                "allow_write": bool(body.get("allow_write", False)),
+                "allow_network": False,
+                "approval_before_write": bool(body.get("approval_before_write", False)),
+            },
+            "budgets": {"max_steps": max_steps, "max_seconds": max_seconds},
+            "sensors": list(body.get("sensors", [])),
+        }
+        try:
+            parse_harness(dict(harness))
+        except ValidationError as exc:
+            raise UiError(400, str(exc))
+        out_path = os.path.join(project_root(), EXAMPLES_DIR, _slug(name) + ".json")
+        if os.path.exists(out_path):
+            raise UiError(400, "refusing to overwrite existing harness file: examples/%s.json" % _slug(name))
+        os.makedirs(os.path.join(project_root(), EXAMPLES_DIR), exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as fh:
+            json.dump(harness, fh, indent=2)
+        return {"path": os.path.relpath(out_path, project_root()), "name": harness["name"]}
 
     # -- compare --------------------------------------------------------
     def run_compare(self, harness_a: str, harness_b: str, taskset: str) -> dict:
@@ -362,6 +427,15 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
             return
+        if path == "/api/harness":
+            q = self._query()
+            harness_path = q.get("path", [""])[0]
+            try:
+                data = self._app().get_harness(harness_path)
+                self._send_json(200, data)
+            except Exception as exc:  # noqa: BLE001
+                self._handle_error(exc)
+            return
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
@@ -387,6 +461,13 @@ class _Handler(BaseHTTPRequestHandler):
                 result = self._app().run_capture(
                     body.get("run_dir", ""), body.get("task_id", ""),
                     body.get("out_dir", CAPTURED_DIR), body.get("id"))
+                self._send_json(200, result)
+            except Exception as exc:  # noqa: BLE001
+                self._handle_error(exc)
+            return
+        if path == "/api/harness/save":
+            try:
+                result = self._app().save_variant(body)
                 self._send_json(200, result)
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
@@ -522,6 +603,54 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="traceArea"></div>
   </div>
 
+  <div class="card">
+    <h2>Variant builder</h2>
+    <p class="muted">Load an example harness, edit it, and save as a new file in <code>examples/</code>. Provider and model are read-only in v1; the builder cannot create an ollama harness.</p>
+    <div class="controls">
+      <div style="flex:1; min-width:200px;">
+        <label>Base harness</label>
+        <select id="builderHarness"></select>
+      </div>
+      <button class="run" id="builderLoadBtn">Load</button>
+    </div>
+    <div style="margin-top:12px;">
+      <label>Name</label>
+      <input id="bvName" type="text" placeholder="e.g. my-variant">
+    </div>
+    <div style="margin-top:8px;">
+      <label>Version</label>
+      <input id="bvVersion" type="text" value="1.0.0">
+    </div>
+    <div style="margin-top:8px;">
+      <label>Instructions</label>
+      <textarea id="bvInstructions" rows="3"></textarea>
+    </div>
+    <div style="margin-top:8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <label style="margin:0;"><input type="checkbox" id="bvApproval"> Approval before write</label>
+      <span class="muted" style="margin-left:10px;">&middot; provider/model read-only (scripted)</span>
+    </div>
+    <div style="margin-top:8px;">
+      <label>Tools allowed</label>
+      <div id="bvTools" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+    </div>
+    <div style="margin-top:8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <label style="margin:0; min-width:110px;">Max steps</label>
+      <input id="bvMaxSteps" type="number" min="1" value="25">
+      <label style="margin:0; min-width:130px;">Max seconds</label>
+      <input id="bvMaxSeconds" type="number" min="0.1" step="0.1" value="120">
+    </div>
+    <div style="margin-top:8px;">
+      <label>Sensors (output contains / not contains)</label>
+      <div id="bvSensors"></div>
+      <button type="button" id="bvAddSensor" style="padding:4px 10px;font-size:12px;">+ add sensor</button>
+    </div>
+    <div style="margin-top:12px;">
+      <button class="run" id="bvSaveBtn">Save variant to examples/</button>
+      <span id="bvStatus" class="status" style="margin-left:12px;"></span>
+    </div>
+    <div id="bvError" class="error" style="margin-top:10px;"></div>
+  </div>
+
   <div class="card history">
     <h3>Past runs (newest first)</h3>
     <div id="historyError" class="error" style="margin-bottom:8px;"></div>
@@ -573,6 +702,21 @@ PAGE_HTML = """<!DOCTYPE html>
   var historyBody = $("historyBody");
   var historyError = $("historyError");
   var historyEmpty = $("historyEmpty");
+  var builderHarness = $("builderHarness");
+  var bvName = $("bvName");
+  var bvVersion = $("bvVersion");
+  var bvInstructions = $("bvInstructions");
+  var bvApproval = $("bvApproval");
+  var bvTools = $("bvTools");
+  var bvMaxSteps = $("bvMaxSteps");
+  var bvMaxSeconds = $("bvMaxSeconds");
+  var bvSensorsEl = $("bvSensors");
+  var bvAddSensor = $("bvAddSensor");
+  var bvSaveBtn = $("bvSaveBtn");
+  var bvStatus = $("bvStatus");
+  var bvError = $("bvError");
+  var BUILTIN_TOOLS = ["read_file", "write_file", "list_dir", "run_command", "calculator"];
+  var bvSensors = [];
 
   function setError(msg) {
     errorBox.textContent = msg || "";
@@ -592,11 +736,13 @@ PAGE_HTML = """<!DOCTYPE html>
       var selB = $("harnessB");
       var selT = $("taskset");
       selA.innerHTML = ""; selB.innerHTML = ""; selT.innerHTML = "";
+      builderHarness.innerHTML = "";
       harnesses.forEach(function (h) {
         var label = h.name + " v" + h.version + " (" + h.model + ")";
         var optA = new Option(label, h.path);
         var optB = new Option(label, h.path);
-        selA.add(optA); selB.add(optB);
+        var optH = new Option(label, h.path);
+        selA.add(optA); selB.add(optB); builderHarness.add(optH);
       });
       tasksets.forEach(function (t) {
         var label = t.name + " (" + t.task_count + " task" + (t.task_count !== 1 ? "s" : "") + ")";
@@ -609,6 +755,141 @@ PAGE_HTML = """<!DOCTYPE html>
       setStatus("Error loading options.");
     });
   }
+
+  function bvSetError(msg) {
+    bvError.textContent = msg || "";
+    bvError.style.display = msg ? "block" : "none";
+    bvStatus.textContent = "";
+  }
+  function bvSetStatus(msg) {
+    bvStatus.textContent = msg || "";
+    bvError.style.display = "none";
+  }
+
+  function renderSensors() {
+    bvSensorsEl.innerHTML = "";
+    bvSensors.forEach(function (s, i) {
+      var row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.gap = "6px";
+      row.style.alignItems = "center";
+      row.style.marginBottom = "4px";
+      var sel = document.createElement("select");
+      ["output_contains", "output_not_contains"].forEach(function (t) {
+        var o = new Option(t === "output_contains" ? "output contains" : "output not contains", t);
+        if (s.type === t) { o.selected = true; }
+        sel.add(o);
+      });
+      var txt = document.createElement("input");
+      txt.type = "text";
+      txt.value = s.text || "";
+      txt.placeholder = "text to check";
+      txt.style.flex = "1";
+      var rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "remove";
+      rm.style.fontSize = "11px";
+      rm.onclick = function () { bvSensors.splice(i, 1); renderSensors(); };
+      row.appendChild(sel);
+      row.appendChild(document.createTextNode(" "));
+      row.appendChild(txt);
+      row.appendChild(document.createTextNode(" "));
+      row.appendChild(rm);
+      bvSensorsEl.appendChild(row);
+    });
+  }
+
+  bvAddSensor.addEventListener("click", function () {
+    bvSensors.push({ type: "output_contains", text: "" });
+    renderSensors();
+  });
+
+  function loadBuilderHarness() {
+    var path = builderHarness.value;
+    if (!path) { bvSetError("Choose a base harness."); return; }
+    bvSetError("");
+    api("/api/harness?path=" + encodeURIComponent(path), "GET").then(function (h) {
+      bvName.value = h.name || "";
+      bvVersion.value = h.version || "";
+      bvInstructions.value = h.instructions || "";
+      bvApproval.checked = !!h.approval_before_write;
+      bvMaxSteps.value = h.max_steps != null ? h.max_steps : 25;
+      bvMaxSeconds.value = h.max_seconds != null ? h.max_seconds : 120;
+      var allowed = new Set(h.tools_allowed || []);
+      bvTools.innerHTML = "";
+      BUILTIN_TOOLS.forEach(function (t) {
+        var lab = document.createElement("label");
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = t;
+        cb.checked = allowed.has(t);
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(" " + t));
+        bvTools.appendChild(lab);
+      });
+      bvSensors = (h.sensors || []).map(function (s) { return { type: s.type, text: s.text || "" }; });
+      renderSensors();
+      bvSetStatus("Loaded " + escapeHtml(h.name) + ". Edit and save as a new variant.");
+    }).catch(function (err) {
+      bvSetError("Failed to load harness: " + escapeHtml(err.message));
+    });
+  }
+
+  function collectBuilder() {
+    var tools = [];
+    bvTools.querySelectorAll("input:checked").forEach(function (cb) { tools.push(cb.value); });
+    var sensors = bvSensors.map(function (s) {
+      return { type: s.type, text: s.text };
+    });
+    return {
+      name: bvName.value,
+      version: bvVersion.value,
+      instructions: bvInstructions.value,
+      approval_before_write: bvApproval.checked,
+      tools_allowed: tools,
+      max_steps: parseInt(bvMaxSteps.value, 10) || 25,
+      max_seconds: parseFloat(bvMaxSeconds.value) || 120,
+      sensors: sensors,
+      provider: "scripted",
+      model_id: "scripted-local",
+    };
+  }
+
+  $("builderLoadBtn").addEventListener("click", loadBuilderHarness);
+
+  bvSaveBtn.addEventListener("click", function () {
+    bvSetError("");
+    bvSaveBtn.disabled = true;
+    var payload = collectBuilder();
+    if (!payload.name) {
+      bvSetError("Name is required.");
+      bvSaveBtn.disabled = false;
+      return;
+    }
+    api("/api/harness/save", "POST", payload).then(function (result) {
+      bvSetStatus("Saved variant " + escapeHtml(result.name) + " -> " + escapeHtml(result.path) + ". It now appears in the harness lists.");
+      return api("/api/harnesses", "GET");
+    }).then(function (res) {
+      var harnesses = res.harnesses || [];
+      builderHarness.innerHTML = "";
+      $("harnessA").innerHTML = "";
+      $("harnessB").innerHTML = "";
+      harnesses.forEach(function (h) {
+        var label = h.name + " v" + h.version + " (" + h.model + ")";
+        var optA = new Option(label, h.path);
+        var optB = new Option(label, h.path);
+        var optH = new Option(label, h.path);
+        $("harnessA").add(optA);
+        $("harnessB").add(optB);
+        builderHarness.add(optH);
+      });
+      builderHarness.value = result.path;
+    }).catch(function (err) {
+      bvSetError("Save failed: " + escapeHtml(err.message));
+    }).finally(function () {
+      bvSaveBtn.disabled = false;
+    });
+  });
 
   function verdictBadge(verdict) {
     var v = String(verdict).toUpperCase();
