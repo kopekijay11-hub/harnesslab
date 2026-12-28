@@ -10,6 +10,7 @@ from typing import Any
 
 from .config import HarnessConfig, Task, load_harness, load_task_set
 from .loop import LoopResult, run_loop
+from .providers import OllamaProvider
 from .sandbox import Sandbox
 
 RESULTS_DIR = "runs"
@@ -34,7 +35,8 @@ def _setup_files(sandbox: Sandbox, setup_files: dict[str, str]) -> list[str]:
 
 def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
              trial_index: int = 0, provider=None,
-             temperature: float | None = None, seed: int | None = None) -> LoopResult:
+             temperature: float | None = None, seed: int | None = None,
+             provenance: dict[str, Any] | None = None) -> LoopResult:
     """Run one task in a fresh sandbox and write its trace JSON."""
     sandbox = Sandbox(os.path.join(run_dir, "sandboxes", task.id))
     _setup_files(sandbox, task.setup_files)
@@ -69,6 +71,8 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
         "harness": {"name": harness.name, "version": harness.version,
                     "model": f"{harness.model.provider}:{harness.model.model_id}"},
     }
+    if provenance is not None:
+        trace["provenance"] = provenance
     safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in task.id)
     suffix = f"-trial{trial_index}" if trial_index else ""
     trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}{suffix}.json")
@@ -139,11 +143,30 @@ def write_summary(run_dir: str, harness: HarnessConfig, taskset_dir: str,
         fh.write("\n".join(lines))
 
 
-def run(harness_path: str, taskset_dir: str) -> str:
+def run(harness_path: str, taskset_dir: str, *, venue: str = "local",
+        session_id: str | None = None) -> str:
+    import uuid
     harness = load_harness(harness_path)
     tasks = load_task_set(taskset_dir)
     if not tasks:
         raise ValueError(f"no task files found in {taskset_dir}")
+
+    provider = None
+    provenance = {
+        "venue": venue,
+        "session_id": session_id or str(uuid.uuid4()),
+        "provider": harness.model.provider,
+        "model_name": harness.model.model_id,
+        "endpoint_host": None,
+        "ollama_version": None,
+        "model_digest_expected": getattr(harness.model, "expected_digest", None),
+        "model_digest_actual": None,
+        "digest_verified": "not-declared" if not getattr(harness.model, "expected_digest", None) else False,
+    }
+    if harness.model.provider == "ollama":
+        provider = OllamaProvider(harness.model.model_id,
+                                  expected_digest=getattr(harness.model, "expected_digest", None))
+        provenance.update(provider.preflight())
 
     stamp = _now_stamp()
     run_dir = os.path.join(RESULTS_DIR, stamp)
@@ -151,10 +174,13 @@ def run(harness_path: str, taskset_dir: str) -> str:
 
     results: list[LoopResult] = []
     for i, task in enumerate(tasks):
-        results.append(run_task(harness, task, run_dir, i))
+        results.append(run_task(harness, task, run_dir, i, provider=provider, provenance=provenance))
 
     taskset_name = os.path.basename(os.path.abspath(taskset_dir))
     write_summary(run_dir, harness, taskset_dir, results, taskset_name)
+    # write provenance sidecar
+    with open(os.path.join(run_dir, "provenance.json"), "w", encoding="utf-8") as fh:
+        json.dump(provenance, fh, indent=2)
     return run_dir
 
 

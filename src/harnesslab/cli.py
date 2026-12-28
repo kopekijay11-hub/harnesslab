@@ -11,7 +11,10 @@ import os
 import secrets
 import sys
 
+from .capture import CaptureError
 from .compare import compare
+from .config import ValidationError
+from .providers import PreflightError
 from .runner import run
 from .ui_server import make_server
 
@@ -45,51 +48,73 @@ def main(argv: list[str] | None = None) -> int:
         print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
         return 2
     command = argv[0]
-    if command == "run":
-        if len(argv) != 3:
-            print("usage: harnesslab run <harness.json> <taskset_dir>", file=sys.stderr)
-            return 2
-        run_dir = run(argv[1], argv[2])
-        print(_run_verdict_line(run_dir))
-        print(f"run complete: {run_dir}")
-        return 0
-    if command == "compare":
-        if len(argv) < 3:
-            print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
-            print("       [--trials K] [--temperature T] [--seed-base N]", file=sys.stderr)
-            return 2
-        harness_a = argv[1]
-        harness_b = argv[2]
-        taskset = argv[3]
-        rest = argv[4:]
-        trials = 1
-        temperature = None
-        seed_base = 20261227
-        i = 0
-        while i < len(rest):
-            if rest[i] == "--trials" and i + 1 < len(rest):
-                trials = int(rest[i + 1]); i += 2
-            elif rest[i] == "--temperature" and i + 1 < len(rest):
-                temperature = float(rest[i + 1]); i += 2
-            elif rest[i] == "--seed-base" and i + 1 < len(rest):
-                seed_base = int(rest[i + 1]); i += 2
-            else:
-                print(f"unknown argument: {rest[i]}", file=sys.stderr)
+    try:
+        if command == "run":
+            if len(argv) != 3:
+                print("usage: harnesslab run <harness.json> <taskset_dir>", file=sys.stderr)
                 return 2
-        report_dir = compare(harness_a, harness_b, taskset,
-                             trials=trials, temperature=temperature,
-                             seed_base=seed_base)
-        print(_compare_verdict_line(report_dir))
-        print(f"comparison complete: {report_dir}")
-        return 0
-    if command == "scorecard":
-        return _scorecard_main(argv[1:])
-    if command == "capture":
-        return _capture_main(argv[1:])
-    if command == "ui":
-        return _ui_main(argv[1:])
-    print(f"unknown command: {command}", file=sys.stderr)
-    return 2
+            run_dir = run(argv[1], argv[2])
+            print(_run_verdict_line(run_dir))
+            print(f"run complete: {run_dir}")
+            return 0
+        if command == "compare":
+            if len(argv) < 4:
+                print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
+                print("       [--trials K] [--temperature T] [--seed-base N] [--fail-fast N] [--resume DIR] [--venue NAME] [--session-id ID]", file=sys.stderr)
+                return 2
+            harness_a = argv[1]
+            harness_b = argv[2]
+            taskset = argv[3]
+            rest = argv[4:]
+            trials = 1
+            temperature = None
+            seed_base = 20261227
+            fail_fast = 3
+            resume_dir = None
+            venue = os.environ.get("HARNESSLAB_VENUE", "local")
+            session_id = os.environ.get("HARNESSLAB_SESSION_ID")
+            i = 0
+            while i < len(rest):
+                if rest[i] == "--trials" and i + 1 < len(rest):
+                    trials = int(rest[i + 1]); i += 2
+                elif rest[i] == "--temperature" and i + 1 < len(rest):
+                    temperature = float(rest[i + 1]); i += 2
+                elif rest[i] == "--seed-base" and i + 1 < len(rest):
+                    seed_base = int(rest[i + 1]); i += 2
+                elif rest[i] == "--fail-fast" and i + 1 < len(rest):
+                    fail_fast = int(rest[i + 1]); i += 2
+                elif rest[i] == "--resume" and i + 1 < len(rest):
+                    resume_dir = rest[i + 1]; i += 2
+                elif rest[i] == "--venue" and i + 1 < len(rest):
+                    venue = rest[i + 1]; i += 2
+                elif rest[i] == "--session-id" and i + 1 < len(rest):
+                    session_id = rest[i + 1]; i += 2
+                else:
+                    print(f"unknown argument: {rest[i]}", file=sys.stderr)
+                    return 2
+            report_dir = compare(harness_a, harness_b, taskset,
+                                 trials=trials, temperature=temperature,
+                                 seed_base=seed_base,
+                                 fail_fast_consecutive_unmeasured=fail_fast,
+                                 resume_dir=resume_dir, venue=venue,
+                                 session_id=session_id)
+            print(_compare_verdict_line(report_dir))
+            print(f"comparison complete: {report_dir}")
+            return 0
+        if command == "scorecard":
+            return _scorecard_main(argv[1:])
+        if command == "capture":
+            return _capture_main(argv[1:])
+        if command == "ui":
+            return _ui_main(argv[1:])
+        print(f"unknown command: {command}", file=sys.stderr)
+        return 2
+    except PreflightError as exc:
+        print(f"preflight refused: {exc}", file=sys.stderr)
+        return 2
+    except (CaptureError, ValidationError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 def _ui_main(argv: list[str]) -> int:
@@ -138,7 +163,11 @@ def _scorecard_main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
         return 2
-    summary = scorecard(argv[0], taskset_dir)
+    try:
+        summary = scorecard(argv[0], taskset_dir)
+    except (ValidationError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(summary["plain_english"])
     print(f"scorecard report: {summary['report_dir']}")
     return 0
@@ -167,10 +196,14 @@ def _capture_main(argv: list[str]) -> int:
     positionals = [a for a in argv if not a.startswith("--")]
     # remove the flag values we already consumed
     positionals = [a for a in positionals if a != out_dir and a != capture_id]
-    if len(positionals) < 2:
+    if len(positionals) < 2 or not out_dir:
         print("usage: harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
         return 2
-    result = capture(positionals[0], positionals[1], out_dir, capture_id)
+    try:
+        result = capture(positionals[0], positionals[1], out_dir, capture_id)
+    except (CaptureError, ValidationError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(result["plain_english"])
     print(f"captured: {result['task_path']}")
     return 0

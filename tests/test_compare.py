@@ -77,12 +77,14 @@ def test_compare_report_shape(tmp_path, monkeypatch):
     assert report["a"]["passed"] == 1
     assert report["a"]["failed"] == 2
     assert report["a"]["unmeasured"] == 0
+    assert report["a"].get("not_attempted", 0) == 0
     assert report["a"]["pass_rate"] == "1/3"
     # B: max_steps=10 -> all three tasks measured.
     assert report["b"]["measured"] == 3
     assert report["b"]["passed"] == 2
     assert report["b"]["failed"] == 1
     assert report["b"]["unmeasured"] == 0
+    assert report["b"].get("not_attempted", 0) == 0
     assert report["b"]["pass_rate"] == "2/3"
     assert report["fixed"] == 1
     assert report["broke"] == 0

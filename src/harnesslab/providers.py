@@ -28,12 +28,22 @@ class ProviderError(Exception):
     """Raised when a provider cannot produce the next step."""
 
 
+class PreflightError(Exception):
+    """Raised when provider preflight fails before any trial is attempted."""
+
+
 class ScriptedProvider:
     """Deterministic fake model. Consumes the task script in order."""
 
     def __init__(self, script: list[dict[str, Any]]) -> None:
         self._script = list(script)
         self._index = 0
+
+    def preflight(self) -> dict[str, Any]:
+        """Scripted provider needs no network/model preflight."""
+        return {"provider": "scripted", "endpoint_host": None, "model_name": None,
+                "ollama_version": None, "model_digest_actual": None,
+                "model_digest_expected": None, "digest_verified": "not-declared"}
 
     def next(self, context: str, temperature: float | None = None,
              seed: int | None = None) -> ModelResponse:  # context/temp/seed ignored by design
@@ -58,12 +68,71 @@ class OllamaProvider:
 
     def __init__(self, model_id: str, host: str = "http://localhost:11434",
                  timeout: float = 30.0, temperature: float | None = None,
-                 seed: int | None = None) -> None:
+                 seed: int | None = None, expected_digest: str | None = None) -> None:
         self.model_id = model_id
         self.host = host.rstrip("/")
         self.timeout = timeout
         self.temperature = temperature
         self.seed = seed
+        self.expected_digest = expected_digest
+
+    def preflight(self) -> dict[str, Any]:
+        """Check endpoint health and model presence/digest before any trial.
+
+        Returns a provenance dict. Raises PreflightError on any failure.
+        Never starts a trial and never produces a verdict-shaped result.
+        """
+        prov: dict[str, Any] = {
+            "provider": "ollama",
+            "endpoint_host": self.host,
+            "model_name": self.model_id,
+            "ollama_version": None,
+            "model_digest_actual": None,
+            "model_digest_expected": self.expected_digest,
+            "digest_verified": "not-declared" if not self.expected_digest else False,
+        }
+        # /api/version
+        try:
+            req = urllib.request.Request(self.host + "/api/version", method="GET")
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 10.0)) as resp:
+                vbody = json.loads(resp.read().decode("utf-8"))
+            if isinstance(vbody, dict):
+                prov["ollama_version"] = vbody.get("version")
+        except Exception as exc:  # noqa: BLE001
+            raise PreflightError(
+                f"ollama preflight failed: cannot reach {self.host}/api/version ({exc}). "
+                f"No trials were attempted.") from exc
+        # /api/tags
+        try:
+            req = urllib.request.Request(self.host + "/api/tags", method="GET")
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 10.0)) as resp:
+                tags = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            raise PreflightError(
+                f"ollama preflight failed: cannot list models at {self.host}/api/tags ({exc}). "
+                f"No trials were attempted.") from exc
+        models = tags.get("models", []) if isinstance(tags, dict) else []
+        found = None
+        for m in models:
+            if isinstance(m, dict) and m.get("name") == self.model_id:
+                found = m
+                break
+        if found is None:
+            names = [m.get("name") for m in models if isinstance(m, dict)]
+            raise PreflightError(
+                f"ollama preflight failed: model {self.model_id!r} not found at {self.host}. "
+                f"Available: {names}. No trials were attempted.")
+        digest = found.get("digest")
+        prov["model_digest_actual"] = digest
+        if self.expected_digest:
+            if not digest or not str(digest).startswith(self.expected_digest):
+                prov["digest_verified"] = False
+                raise PreflightError(
+                    f"ollama preflight failed: model digest mismatch for {self.model_id!r}: "
+                    f"expected prefix {self.expected_digest!r}, actual {digest!r}. "
+                    f"No trials were attempted.")
+            prov["digest_verified"] = True
+        return prov
 
     def next(self, context: str, temperature: float | None = None,
              seed: int | None = None) -> ModelResponse:

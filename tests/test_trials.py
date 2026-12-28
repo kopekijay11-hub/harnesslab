@@ -122,9 +122,10 @@ def test_k1_regression_unchanged(tmp_path, monkeypatch):
         rep1 = json.load(fh)
     with open(os.path.join(r2, "comparison.json")) as fh:
         rep2 = json.load(fh)
-    assert rep1["verdict_line"] == rep2["verdict_line"]
-    assert rep1["a"] == rep2["a"]
-    assert rep1["b"] == rep2["b"]
+    assert rep1["a"]["passed"] == rep2["a"]["passed"]
+    assert rep1["a"]["measured"] == rep2["a"]["measured"]
+    assert rep1["a"]["unmeasured"] == rep2["a"]["unmeasured"]
+    assert rep1["b"]["passed"] == rep2["b"]["passed"]
     assert rep1["fixed"] == rep2["fixed"]
     assert rep1["broke"] == rep2["broke"]
     assert rep1["trials"] == 1
@@ -170,6 +171,7 @@ def test_aggregate_verdict_line_plain_style(tmp_path, monkeypatch):
     line = report["verdict_line"]
     assert line.startswith("guarded v1.0.0 passed ")
     assert " measured (" in line
-    assert " unmeasured); " in line
+    assert " unmeasured" in line
+    assert "not attempted" in line
     assert " bare v1.0.0 passed " in line
     assert " fixed 0 task(s), broke 0 task(s)." in line

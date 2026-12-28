@@ -5,17 +5,48 @@ counts; no target pass count; the actual verdict is reported whatever it is.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import uuid
 from datetime import datetime, timezone
+from typing import Any
 
-from .config import load_harness
-from .providers import OllamaProvider
-from .runner import RESULTS_DIR, _now_stamp, run_for_compare
+from .config import load_harness, load_task_set
+from .providers import OllamaProvider, PreflightError
+from .runner import RESULTS_DIR, _now_stamp, run_task
 
 
 def _now_stamp_compare() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+
+
+def _sha256_path(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _taskset_hash(taskset_dir: str) -> str:
+    h = hashlib.sha256()
+    for name in sorted(os.listdir(taskset_dir)):
+        if not name.endswith(".json"):
+            continue
+        p = os.path.join(taskset_dir, name)
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(_sha256_path(p).encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _atomic_write_json(path: str, data: Any) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(tmp, path)
 
 
 def _classify_flip(a_verdict: str, b_verdict: str) -> str:
@@ -28,23 +59,41 @@ def _classify_flip(a_verdict: str, b_verdict: str) -> str:
     return "changed"
 
 
+class _NotAttempted:
+    verdict = "NOT_ATTEMPTED"
+    reason = "not attempted: compare aborted after fail-fast threshold"
+    stop_reason = None
+    steps = 0
+    seconds = 0.0
+    final_answer = ""
+    context_summary = ""
+    tool_calls: list = []
+    permission_events: list = []
+    approval_events: list = []
+    checks: list = []
+    def __init__(self, task_id: str):
+        self.task_id = task_id
+
+
 def _stats(results):
-    passed = sum(1 for r in results if r.verdict == "PASS")
-    failed = sum(1 for r in results if r.verdict == "FAIL")
-    unmeasured = sum(1 for r in results if r.verdict == "UNMEASURED")
+    passed = sum(1 for r in results if getattr(r, "verdict", None) == "PASS")
+    failed = sum(1 for r in results if getattr(r, "verdict", None) == "FAIL")
+    unmeasured = sum(1 for r in results if getattr(r, "verdict", None) == "UNMEASURED")
+    not_attempted = sum(1 for r in results if getattr(r, "verdict", None) == "NOT_ATTEMPTED")
     measured = passed + failed
     return {
         "passed": passed,
         "failed": failed,
         "unmeasured": unmeasured,
+        "not_attempted": not_attempted,
         "measured": measured,
         "total": len(results),
         "pass_rate": f"{passed}/{measured}" if measured else "0/0",
-        "steps": sum(r.steps for r in results),
-        "seconds": round(sum(r.seconds for r in results), 6),
-        "tool_calls": sum(len(r.tool_calls) for r in results),
-        "permission_events": sum(len(r.permission_events) for r in results),
-        "approval_events": sum(len(r.approval_events) for r in results),
+        "steps": sum(getattr(r, "steps", 0) for r in results),
+        "seconds": round(sum(getattr(r, "seconds", 0.0) for r in results), 6),
+        "tool_calls": sum(len(getattr(r, "tool_calls", [])) for r in results),
+        "permission_events": sum(len(getattr(r, "permission_events", [])) for r in results),
+        "approval_events": sum(len(getattr(r, "approval_events", [])) for r in results),
     }
 
 
@@ -59,56 +108,258 @@ def _aggregate_verdict(passed: int, measured: int) -> str:
 
 
 def _task_stats(results) -> dict:
-    passed = sum(1 for r in results if r.verdict == "PASS")
-    failed = sum(1 for r in results if r.verdict == "FAIL")
-    unmeasured = sum(1 for r in results if r.verdict == "UNMEASURED")
-    measured = passed + failed
-    return {
-        "passed": passed,
-        "failed": failed,
-        "unmeasured": unmeasured,
-        "measured": measured,
-        "total": len(results),
-        "pass_rate": f"{passed}/{measured}" if measured else "0/0",
-        "steps": sum(r.steps for r in results),
-        "seconds": round(sum(r.seconds for r in results), 6),
-        "tool_calls": sum(len(r.tool_calls) for r in results),
-        "permission_events": sum(len(r.permission_events) for r in results),
-        "approval_events": sum(len(r.approval_events) for r in results),
-    }
+    return _stats(results)
 
 
 def _make_provider(harness, temperature: float | None):
     if harness.model.provider == "ollama":
-        return OllamaProvider(harness.model.model_id, temperature=temperature)
+        return OllamaProvider(harness.model.model_id, temperature=temperature,
+                              expected_digest=getattr(harness.model, "expected_digest", None))
     return None
+
+
+def _provenance_for(harness, provider, venue: str, session_id: str) -> dict[str, Any]:
+    prov: dict[str, Any] = {
+        "venue": venue,
+        "session_id": session_id,
+        "provider": harness.model.provider,
+        "model_name": harness.model.model_id,
+        "endpoint_host": None,
+        "ollama_version": None,
+        "model_digest_expected": getattr(harness.model, "expected_digest", None),
+        "model_digest_actual": None,
+        "digest_verified": "not-declared",
+    }
+    if provider is not None and hasattr(provider, "host"):
+        prov["endpoint_host"] = provider.host
+    # default digest_verified logic
+    if prov["model_digest_expected"] is None:
+        prov["digest_verified"] = "not-declared"
+    else:
+        prov["digest_verified"] = False
+    return prov
+
+
+def _preflight_provider(harness, provider, provenance: dict[str, Any]) -> dict[str, Any]:
+    if provider is None or not hasattr(provider, "preflight"):
+        # scripted/no preflight: record explicit nulls with reason
+        provenance = dict(provenance)
+        if harness.model.provider == "scripted":
+            provenance["digest_verified"] = "not-declared"
+            provenance["model_digest_actual"] = None
+            provenance["ollama_version"] = None
+            provenance["endpoint_host"] = None
+        return provenance
+    info = provider.preflight()  # may raise PreflightError
+    provenance = dict(provenance)
+    provenance.update({k: info.get(k, provenance.get(k)) for k in [
+        "endpoint_host", "ollama_version", "model_digest_actual", "model_digest_expected", "digest_verified", "model_name"
+    ]})
+    return provenance
+
+
+def _is_provider_failure(r) -> bool:
+    return (getattr(r, "verdict", None) == "UNMEASURED"
+            and isinstance(getattr(r, "reason", ""), str)
+            and r.reason.startswith("provider failed before checks exercised:"))
+
+
+def _load_existing_trace(traces_dir: str, task_id: str, trial_index: int):
+    # find trace file for task+trial
+    if not os.path.isdir(traces_dir):
+        return None
+    for name in sorted(os.listdir(traces_dir)):
+        if not name.endswith(".json"):
+            continue
+        if f"-trial{trial_index}.json" not in name and not (trial_index == 0 and "-trial" not in name):
+            # be lenient
+            pass
+        path = os.path.join(traces_dir, name)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                tr = json.load(fh)
+        except Exception:
+            continue
+        if tr.get("task_id") == task_id and int(tr.get("trial", 0)) == int(trial_index):
+            return tr
+    return None
+
+
+class _ResultFromTrace:
+    def __init__(self, tr: dict[str, Any]):
+        self.task_id = tr.get("task_id")
+        self.verdict = tr.get("verdict")
+        self.reason = tr.get("reason")
+        self.stop_reason = tr.get("stop_reason")
+        self.steps = tr.get("steps", 0)
+        self.seconds = tr.get("seconds", 0.0)
+        self.final_answer = tr.get("final_answer", "")
+        self.context_summary = tr.get("context_summary", "")
+        self.tool_calls = tr.get("tool_calls", [])
+        self.permission_events = tr.get("permission_events", [])
+        self.approval_events = tr.get("approval_events", [])
+        self.checks = tr.get("checks", [])
+
+
+def _run_arm(harness, taskset_dir: str, run_dir: str, *, trials: int, temperature, seed_base,
+             provider, provenance: dict[str, Any], fail_fast: int, checkpoint_path: str,
+             arm_key: str, state: dict[str, Any]) -> tuple[list, str | None]:
+    tasks = load_task_set(taskset_dir)
+    results = []
+    consecutive = 0
+    aborted_reason = None
+    completed = set(state.get("arms", {}).get(arm_key, {}).get("completed", []))
+    for i, task in enumerate(tasks):
+        for j in range(trials):
+            key = f"{task.id}::{j}"
+            if key in completed:
+                tr = _load_existing_trace(os.path.join(run_dir, "traces"), task.id, j)
+                if tr is not None:
+                    results.append(_ResultFromTrace(tr))
+                    # do not count historical failures toward fail-fast across resumed runs
+                    continue
+                # missing trace for completed key -> treat as not resumable; fallthrough to rerun
+            if aborted_reason is not None:
+                results.append(_NotAttempted(task.id))
+                continue
+            seed = seed_base + i * 100 + j if seed_base is not None else None
+            r = run_task(harness, task, run_dir, i, trial_index=j,
+                         provider=provider, temperature=temperature, seed=seed,
+                         provenance=provenance)
+            results.append(r)
+            completed.add(key)
+            state.setdefault("arms", {}).setdefault(arm_key, {})["completed"] = sorted(completed)
+            # save checkpoint atomically
+            _atomic_write_json(checkpoint_path, state)
+            if _is_provider_failure(r):
+                consecutive += 1
+                if fail_fast and consecutive >= fail_fast:
+                    aborted_reason = (
+                        f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
+                        f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
+            else:
+                consecutive = 0
+    state.setdefault("arms", {}).setdefault(arm_key, {})["aborted_reason"] = aborted_reason
+    state.setdefault("arms", {}).setdefault(arm_key, {})["completed"] = sorted(completed)
+    _atomic_write_json(checkpoint_path, state)
+    return results, aborted_reason
 
 
 def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             trials: int = 1, temperature: float | None = None,
-            seed_base: int = 20261227) -> str:
+            seed_base: int = 20261227, *, fail_fast_consecutive_unmeasured: int = 3,
+            resume_dir: str | None = None, venue: str = "local",
+            session_id: str | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
 
     provider_a = _make_provider(harness_a, temperature)
     provider_b = _make_provider(harness_b, temperature)
+    session_id = session_id or str(uuid.uuid4())
+    prov_a = _provenance_for(harness_a, provider_a, venue, session_id)
+    prov_b = _provenance_for(harness_b, provider_b, venue, session_id)
 
-    stamp = _now_stamp_compare()
-    report_dir = os.path.join(RESULTS_DIR, f"{stamp}-compare")
-    os.makedirs(report_dir, exist_ok=True)
+    # Preflight before any trial/output dir side effects beyond reading config.
+    if provider_a is not None and hasattr(provider_a, "preflight"):
+        prov_a = _preflight_provider(harness_a, provider_a, prov_a)
+    if provider_b is not None and hasattr(provider_b, "preflight"):
+        prov_b = _preflight_provider(harness_b, provider_b, prov_b)
+
+    resume_identity = None
+    if resume_dir:
+        report_dir = resume_dir
+        checkpoint_path = os.path.join(report_dir, "checkpoint.json")
+        if not os.path.isfile(checkpoint_path):
+            raise PreflightError(f"cannot resume: checkpoint.json not found in {resume_dir}")
+        with open(checkpoint_path, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+        # validate identity
+        expected = state.get("identity", {})
+        actual = {
+            "harness_a_sha256": _sha256_path(harness_a_path),
+            "harness_b_sha256": _sha256_path(harness_b_path),
+            "taskset_hash": _taskset_hash(taskset_dir),
+            "trials": trials,
+            "temperature": temperature,
+            "seed_base": seed_base,
+        }
+        for k, v in actual.items():
+            if expected.get(k) != v:
+                raise PreflightError(
+                    f"cannot resume: checkpoint identity mismatch for {k} "
+                    f"(checkpoint={expected.get(k)!r}, requested={v!r}); no trials attempted")
+        resume_identity = expected
+        # preserve original provenance/session
+        prov_a = state.get("provenance", {}).get("a", prov_a)
+        prov_b = state.get("provenance", {}).get("b", prov_b)
+        session_id = prov_a.get("session_id", session_id)
+    else:
+        stamp = _now_stamp_compare()
+        report_dir = os.path.join(RESULTS_DIR, f"{stamp}-compare")
+        os.makedirs(report_dir, exist_ok=True)
+        checkpoint_path = os.path.join(report_dir, "checkpoint.json")
+        identity = {
+            "harness_a_path": harness_a_path,
+            "harness_b_path": harness_b_path,
+            "harness_a_sha256": _sha256_path(harness_a_path),
+            "harness_b_sha256": _sha256_path(harness_b_path),
+            "taskset_dir": taskset_dir,
+            "taskset_hash": _taskset_hash(taskset_dir),
+            "trials": trials,
+            "temperature": temperature,
+            "seed_base": seed_base,
+        }
+        state = {
+            "version": 1,
+            "identity": identity,
+            "provenance": {"a": prov_a, "b": prov_b},
+            "arms": {"a": {"completed": []}, "b": {"completed": []}},
+        }
+        _atomic_write_json(checkpoint_path, state)
 
     dir_a = os.path.join(report_dir, "a")
     dir_b = os.path.join(report_dir, "b")
     os.makedirs(dir_a, exist_ok=True)
     os.makedirs(dir_b, exist_ok=True)
 
-    results_a = run_for_compare(harness_a, taskset_dir, dir_a,
-                                trials=trials, temperature=temperature,
-                                seed_base=seed_base, provider=provider_a)
-    results_b = run_for_compare(harness_b, taskset_dir, dir_b,
-                                trials=trials, temperature=temperature,
-                                seed_base=seed_base, provider=provider_b)
+    results_a, abort_a = _run_arm(harness_a, taskset_dir, dir_a, trials=trials,
+                                  temperature=temperature, seed_base=seed_base,
+                                  provider=provider_a, provenance=prov_a,
+                                  fail_fast=fail_fast_consecutive_unmeasured,
+                                  checkpoint_path=checkpoint_path, arm_key="a", state=state)
+    if abort_a:
+        # mark all B as not attempted
+        tasks = load_task_set(taskset_dir)
+        results_b = []
+        for task in tasks:
+            for _j in range(trials):
+                results_b.append(_NotAttempted(task.id))
+        abort_b = f"not attempted because arm A aborted: {abort_a}"
+        state.setdefault("arms", {}).setdefault("b", {})["aborted_reason"] = abort_b
+        _atomic_write_json(checkpoint_path, state)
+    else:
+        results_b, abort_b = _run_arm(harness_b, taskset_dir, dir_b, trials=trials,
+                                      temperature=temperature, seed_base=seed_base,
+                                      provider=provider_b, provenance=prov_b,
+                                      fail_fast=fail_fast_consecutive_unmeasured,
+                                      checkpoint_path=checkpoint_path, arm_key="b", state=state)
 
+    report = _build_report(harness_a, harness_b, harness_a_path, harness_b_path,
+                           taskset_dir, results_a, results_b, trials, temperature, seed_base,
+                           prov_a, prov_b, abort_a, abort_b)
+    report["report_dir"] = report_dir
+    _atomic_write_json(os.path.join(report_dir, "comparison.json"), report)
+    _write_compare_md(report_dir, report, harness_a, harness_b, taskset_dir, trials, temperature, seed_base)
+    state["completed"] = True
+    state["aborted_a"] = abort_a
+    state["aborted_b"] = abort_b
+    _atomic_write_json(checkpoint_path, state)
+    return report_dir
+
+
+def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_dir,
+                  results_a, results_b, trials, temperature, seed_base, prov_a, prov_b,
+                  abort_a, abort_b) -> dict[str, Any]:
     by_id_a: dict[str, list] = {}
     for r in results_a:
         by_id_a.setdefault(r.task_id, []).append(r)
@@ -117,12 +368,9 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
         by_id_b.setdefault(r.task_id, []).append(r)
     task_ids = sorted(set(by_id_a) | set(by_id_b))
     task_index = {tid: i for i, tid in enumerate(task_ids)}
-
     stats_a = _task_stats(results_a)
     stats_b = _task_stats(results_b)
-
-    fixed = 0
-    broke = 0
+    fixed = broke = 0
     task_rows = []
     for tid in task_ids:
         ra_list = by_id_a.get(tid, [])
@@ -133,24 +381,22 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
         b_measured = sum(1 for r in rb_list if r.verdict in ("PASS", "FAIL"))
         a_unmeasured = sum(1 for r in ra_list if r.verdict == "UNMEASURED")
         b_unmeasured = sum(1 for r in rb_list if r.verdict == "UNMEASURED")
+        a_not_attempted = sum(1 for r in ra_list if r.verdict == "NOT_ATTEMPTED")
+        b_not_attempted = sum(1 for r in rb_list if r.verdict == "NOT_ATTEMPTED")
         if b_passed > a_passed:
-            flip = "fixed"
-            fixed += 1
+            flip = "fixed"; fixed += 1
         elif a_passed > b_passed:
-            flip = "broke"
-            broke += 1
+            flip = "broke"; broke += 1
         else:
             flip = "none"
         task_rows.append({
             "task_id": tid,
             "a_verdict": _aggregate_verdict(a_passed, a_measured),
             "b_verdict": _aggregate_verdict(b_passed, b_measured),
-            "a_passed": a_passed,
-            "b_passed": b_passed,
-            "a_measured": a_measured,
-            "b_measured": b_measured,
-            "a_unmeasured": a_unmeasured,
-            "b_unmeasured": b_unmeasured,
+            "a_passed": a_passed, "b_passed": b_passed,
+            "a_measured": a_measured, "b_measured": b_measured,
+            "a_unmeasured": a_unmeasured, "b_unmeasured": b_unmeasured,
+            "a_not_attempted": a_not_attempted, "b_not_attempted": b_not_attempted,
             "flip": flip,
             "a_steps": sum(r.steps for r in ra_list),
             "b_steps": sum(r.steps for r in rb_list),
@@ -158,93 +404,96 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             "b_seconds": round(sum(r.seconds for r in rb_list), 6),
             "a_tool_calls": sum(len(r.tool_calls) for r in ra_list),
             "b_tool_calls": sum(len(r.tool_calls) for r in rb_list),
-            "a_trials": [
-                {"verdict": r.verdict, "steps": r.steps,
-                 "seconds": round(r.seconds, 6),
-                 "tool_calls": len(r.tool_calls),
-                 "seed": seed_base + task_index[tid] * 100 + j
-                 if seed_base is not None else None}
-                for j, r in enumerate(ra_list)],
-            "b_trials": [
-                {"verdict": r.verdict, "steps": r.steps,
-                 "seconds": round(r.seconds, 6),
-                 "tool_calls": len(r.tool_calls),
-                 "seed": seed_base + task_index[tid] * 100 + j
-                 if seed_base is not None else None}
-                for j, r in enumerate(rb_list)],
+            "a_trials": [{"verdict": r.verdict, "steps": r.steps, "seconds": round(r.seconds, 6),
+                          "tool_calls": len(getattr(r,'tool_calls',[])),
+                          "seed": seed_base + task_index[tid] * 100 + j if seed_base is not None else None}
+                         for j, r in enumerate(ra_list)],
+            "b_trials": [{"verdict": r.verdict, "steps": r.steps, "seconds": round(r.seconds, 6),
+                          "tool_calls": len(getattr(r,'tool_calls',[])),
+                          "seed": seed_base + task_index[tid] * 100 + j if seed_base is not None else None}
+                         for j, r in enumerate(rb_list)],
             "a_reason": ra_list[-1].reason if ra_list else None,
             "b_reason": rb_list[-1].reason if rb_list else None,
             "a_stop_reason": ra_list[-1].stop_reason if ra_list else None,
             "b_stop_reason": rb_list[-1].stop_reason if rb_list else None,
         })
-
     name_a = f"{harness_a.name} v{harness_a.version}"
     name_b = f"{harness_b.name} v{harness_b.version}"
+    abort_reason = abort_a or abort_b
     verdict_line = (
         f"{name_b} passed {stats_b['passed']}/{stats_b['measured']} measured "
-        f"({stats_b['unmeasured']} unmeasured); "
+        f"({stats_b['unmeasured']} unmeasured, {stats_b['not_attempted']} not attempted); "
         f"{name_a} passed {stats_a['passed']}/{stats_a['measured']} measured "
-        f"({stats_a['unmeasured']} unmeasured). "
+        f"({stats_a['unmeasured']} unmeasured, {stats_a['not_attempted']} not attempted). "
         f"{name_b} fixed {fixed} task(s), broke {broke} task(s)."
     )
-
-    report = {
-        "report_id": stamp,
+    if abort_reason:
+        verdict_line = f"ABORTED: {abort_reason} " + verdict_line
+    return {
+        "report_id": _now_stamp_compare(),
         "trials": trials,
         "temperature": temperature,
         "seed_base": seed_base,
         "seed_policy": "task index i, trial j -> seed_base + i*100 + j, identical in both arms",
         "harness_a": {"name": harness_a.name, "version": harness_a.version,
-                      "model": f"{harness_a.model.provider}:{harness_a.model.model_id}"},
+                      "model": f"{harness_a.model.provider}:{harness_a.model.model_id}",
+                      "path": harness_a_path},
         "harness_b": {"name": harness_b.name, "version": harness_b.version,
-                      "model": f"{harness_b.model.provider}:{harness_b.model.model_id}"},
+                      "model": f"{harness_b.model.provider}:{harness_b.model.model_id}",
+                      "path": harness_b_path},
         "taskset": taskset_dir,
         "verdict_line": verdict_line,
         "a": stats_a,
         "b": stats_b,
         "fixed": fixed,
         "broke": broke,
+        "aborted": bool(abort_reason),
+        "abort_reason": abort_reason,
+        "provenance": {"a": prov_a, "b": prov_b},
         "tasks": task_rows,
     }
 
-    with open(os.path.join(report_dir, "comparison.json"), "w", encoding="utf-8") as fh:
-        json.dump(report, fh, indent=2)
 
+def _write_compare_md(report_dir: str, report: dict, harness_a, harness_b, taskset_dir, trials, temperature, seed_base) -> None:
+    stats_a = report["a"]; stats_b = report["b"]
+    name_a = f"{harness_a.name} v{harness_a.version}"
+    name_b = f"{harness_b.name} v{harness_b.version}"
     lines = [
-        f"# Comparison report: {stamp}",
-        "",
-        verdict_line,
-        "",
+        f"# Comparison report: {report['report_id']}",
+        "", report["verdict_line"], "",
         f"Harness A: {name_a} ({harness_a.model.provider}:{harness_a.model.model_id})",
         f"Harness B: {name_b} ({harness_b.model.provider}:{harness_b.model.model_id})",
         f"Task set: {taskset_dir}",
         f"Trials per task per arm: {trials}",
         f"Temperature: {temperature}",
         f"Seed base: {seed_base}",
+        f"Aborted: {report.get('aborted')}",
+        f"Abort reason: {report.get('abort_reason')}",
+        "",
+        "## Provenance",
+        f"- A: {json.dumps(report.get('provenance',{}).get('a',{}))}",
+        f"- B: {json.dumps(report.get('provenance',{}).get('b',{}))}",
         "",
         "| Measure | A | B |",
         "|---|---:|---:|",
         f"| Passed (measured) | {stats_a['passed']}/{stats_a['measured']} | {stats_b['passed']}/{stats_b['measured']} |",
         f"| Unmeasured (beside rate) | {stats_a['unmeasured']} | {stats_b['unmeasured']} |",
+        f"| Not attempted (beside rate) | {stats_a['not_attempted']} | {stats_b['not_attempted']} |",
         f"| Failed (measured) | {stats_a['failed']}/{stats_a['measured']} | {stats_b['failed']}/{stats_b['measured']} |",
-        f"| Fixed (B better) | - | {fixed} |",
-        f"| Broke (B worse) | - | {broke} |",
+        f"| Fixed (B better) | - | {report['fixed']} |",
+        f"| Broke (B worse) | - | {report['broke']} |",
         f"| Steps | {stats_a['steps']} | {stats_b['steps']} |",
         f"| Seconds | {stats_a['seconds']} | {stats_b['seconds']} |",
         f"| Tool calls | {stats_a['tool_calls']} | {stats_b['tool_calls']} |",
         "",
-        "| Task | A passed/measured | B passed/measured | Flip | A steps | B steps | A seconds | B seconds | A tool calls | B tool calls |",
-        "|---|---:|---:|---|---:|---:|---:|---:|---:|---:|",
+        "| Task | A passed/measured | B passed/measured | Flip | A unmeas | B unmeas | A not-attempted | B not-attempted |",
+        "|---|---:|---:|---|---:|---:|---:|---:|",
     ]
-    for row in task_rows:
+    for row in report["tasks"]:
         lines.append(
-            f"| {row['task_id']} | {row['a_passed']}/{row['a_measured']} | "
-            f"{row['b_passed']}/{row['b_measured']} | {row['flip']} | "
-            f"{row['a_steps']} | {row['b_steps']} | {row['a_seconds']:.2f} | "
-            f"{row['b_seconds']:.2f} | {row['a_tool_calls']} | {row['b_tool_calls']} |"
+            f"| {row['task_id']} | {row['a_passed']}/{row['a_measured']} | {row['b_passed']}/{row['b_measured']} | {row['flip']} | "
+            f"{row.get('a_unmeasured',0)} | {row.get('b_unmeasured',0)} | {row.get('a_not_attempted',0)} | {row.get('b_not_attempted',0)} |"
         )
     lines.append("")
     with open(os.path.join(report_dir, "comparison.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
-
-    return report_dir
