@@ -35,10 +35,15 @@ The pre-registered bars require comparing measured pass counts across both arms 
 
 ### Per-arm counts (denominators beside every rate; 60 trials/arm max = 12 tasks × 5)
 
-| Arm | passed | failed | measured | unmeasured | not_attempted | total | pass_rate | steps | seconds | tool_calls | permission_events | approval_events |
-|-----|--------|--------|----------|------------|---------------|-------|-----------|-------|---------|------------|-------------------|-----------------|
-| wo004-arm-a | 2 | 30 | 32 | 8 | 20 | 60 | 2/32 | 183 | 1643.14 | 183 | 55 | 54 |
-| wo004-arm-b | 0 | 0 | 0 | 0 | 60 | 60 | 0/0 | 0 | 0.0 | 0 | 0 | 0 |
+**Corrected (WO-004.4 reconciliation, derived from on-disk traces/checkpoint; original comparison.json mis-labeled executed t09-t11 as not_attempted due aggregate/checkpoint accounting bug):**
+
+| Arm | passed | failed | measured | unmeasured | not_attempted | total | pass_rate | evidence |
+|-----|--------|--------|----------|------------|---------------|-------|-----------|----------|
+| wo004-arm-a (corrected) | 11 | 35 | 46 | 9 | 5 | 60 | 11/46 | 55 trace files on disk: FAIL 35, PASS 11, UNMEASURED 9; checkpoint completed_a=55 ends `t11-budget-exhaustion::4`; traces include executed t09-t11 |
+| wo004-arm-a (original report, superseded) | 2 | 30 | 32 | 8 | 20 | 60 | 2/32 | `runs/20261228-173612-944083-compare/comparison.json` (reporting error: executed t09-t11 counted as not_attempted) |
+| wo004-arm-b | 0 | 0 | 0 | 0 | 60 | 60 | 0/0 | 0 traces; not attempted (arm A aborted before B ran under sequential ordering) |
+
+*Disclosure update:* session-2 Arm A partial baseline previously disclosed as `2/32` is **superseded by corrected trace-derived count `11/46` measured (35 FAIL, 11 PASS, 9 UNMEASURED provider-failure, 5 not-attempted = t12 only)**. Original `2/32` retained as reporting error record; not deleted. Bars verdict remains no-evidence/inconclusive (Arm B 0 measured; floor-limited / inconclusive rules apply for session 3).
 
 ### Per-task (Arm A / Arm B; B = not attempted for all tasks)
 
@@ -110,7 +115,8 @@ Headline counts: session 2 study aborted (fail-fast, Ollama timeouts on EliteDes
 
 - **Floor-limited rule:** If neither bar fires and both arms pass ≤12/60, report "floor-limited" (not "no-effect"); a baseline <6 makes "hurts" impossible (stated).
 - **Missing-data least-favourable-fill rule:** For helps/hurts/flip determinations, unmeasured/not-attempted trials are filled least-favourably to the claim being tested.
-- **Disclosure:** Session 2 Arm A partial results (`2/32` measured, seen before these rules) are disclosed; these rules apply to session 3 going forward.
+- **Disclosure:** Session 2 Arm A partial results were originally reported as `2/32` measured; WO-004.4 reconciliation (trace-derived, on-disk evidence) corrects this to `11/46` measured (35 FAIL, 11 PASS, 9 UNMEASURED provider-failure, 5 not-attempted). Original `2/32` is retained as a superseded reporting error (not deleted). These rules apply to session 3 going forward.
 - **Probe exclusion:** Probe results are kept in a separate folder and excluded from the study aggregate; the probe gate (both arms measured on t01) is a precondition, not study evidence.
 - **Resume rule:** Resume runs only not-attempted trials; never re-roll measured or unmeasured trials.
 - **Engine reference:** Distinguish the engine commit (WO-004.3 reliability engine, `4ac4f4c`) from the snapshot HEAD; report both; code is frozen at the engine commit for session 3.
+- **WO-004.4 (pre-session-3 must-fixes, no model run):** fixed aggregate/checkpoint accounting so report counts derive from on-disk trace records per (task,trial); resume reruns only NOT_ATTEMPTED units and never re-rolls measured/unmeasured (NOT_ATTEMPTED not marked completed); `num_ctx` explicit default 8192 (config/CLI/provider/trace/provenance/aggregate); `expected_digest` declared in both arm configs and preflight hard-fails mismatch; probe-run label/marker prevents study resume targeting probe. Session-2 baseline corrected from 2/32 to 11/46 measured by trace reconciliation (original 2/32 retained as superseded reporting error).

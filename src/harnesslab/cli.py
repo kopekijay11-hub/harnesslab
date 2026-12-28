@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "compare":
             if len(argv) < 4:
                 print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
-                print("       [--trials K] [--temperature T] [--seed-base N] [--fail-fast N] [--timeout T] [--resume DIR] [--venue NAME] [--session-id ID]", file=sys.stderr)
+                print("       [--trials K] [--temperature T] [--seed-base N] [--fail-fast N] [--timeout T] [--resume DIR] [--venue NAME] [--session-id ID] [--num-ctx N] [--run-label LABEL]", file=sys.stderr)
                 return 2
             harness_a = argv[1]
             harness_b = argv[2]
@@ -74,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
             resume_dir = None
             venue = os.environ.get("HARNESSLAB_VENUE", "local")
             session_id = os.environ.get("HARNESSLAB_SESSION_ID")
+            num_ctx = 8192
+            run_label = None
             i = 0
             while i < len(rest):
                 if rest[i] == "--trials" and i + 1 < len(rest):
@@ -92,6 +94,10 @@ def main(argv: list[str] | None = None) -> int:
                     venue = rest[i + 1]; i += 2
                 elif rest[i] == "--session-id" and i + 1 < len(rest):
                     session_id = rest[i + 1]; i += 2
+                elif rest[i] == "--num-ctx" and i + 1 < len(rest):
+                    num_ctx = int(rest[i + 1]); i += 2
+                elif rest[i] == "--run-label" and i + 1 < len(rest):
+                    run_label = rest[i + 1]; i += 2
                 else:
                     print(f"unknown argument: {rest[i]}", file=sys.stderr)
                     return 2
@@ -101,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
                                  fail_fast_consecutive_unmeasured=fail_fast,
                                  timeout=timeout,
                                  resume_dir=resume_dir, venue=venue,
-                                 session_id=session_id)
+                                 session_id=session_id, num_ctx=num_ctx,
+                                 run_label=run_label)
             print(_compare_verdict_line(report_dir))
             print(f"comparison complete: {report_dir}")
             return 0

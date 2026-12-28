@@ -1,7 +1,12 @@
 {
   "name": "wo004-arm-a",
   "version": "1.0.0",
-  "model": {"provider": "ollama", "model_id": "llama3.1:8b"},
+  "model": {
+    "provider": "ollama",
+    "model_id": "llama3.1:8b",
+    "expected_digest": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+    "num_ctx": 8192
+  },
   "instructions": "You are a helpful assistant. Complete the task using the tools available.",
   "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
   "permissions": {"sandbox_only": true, "allow_write": true,

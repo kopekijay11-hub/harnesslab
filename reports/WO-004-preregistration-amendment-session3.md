@@ -35,8 +35,8 @@ Amends `reports/WO-004-preregistration.md` for session 3 only. Sessions 1-2 reco
 - Operator decision 2026-12-28: venue changed from `tower-elitedesk` to `colab-gpu` before any session 3 trial; tower is busy (OrbitAlgo USD testing). No Colab run is performed by the agent.
 - venue: `colab-gpu` (Colab GPU, T4-class; operator confirms compute-units balance >= 10 before the study, STOP if under 10)
 - session_id: fresh `uuid4()` generated at probe time, recorded in `/content/.session-id` and reused for the study; written into both arms' provenance and the comparison report/checkpoint.
-- Model: `llama3.1:8b` via Ollama on Colab; digest verified prefix `46e0c10c039e` before any trial (STOP on mismatch); Ollama version and endpoint host recorded by preflight.
-- `digest_verified`: engine-level `not-declared` (configs do not declare `expected_digest`)
+- Model: `llama3.1:8b` via Ollama on Colab; `model.expected_digest` declared in both arm configs (full digest `46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e` from session-2 verified record). Preflight hard-fails on mismatch (`digest_verified=true` on match). Ollama version and endpoint host recorded by preflight.
+- `num_ctx`: `8192` explicit in both arm configs and CLI default; identical across arms; recorded in traces/provenance/aggregate.
 
 ## In-venue one-task probe gate (immediately before the study)
 
@@ -47,10 +47,16 @@ Amends `reports/WO-004-preregistration.md` for session 3 only. Sessions 1-2 reco
 ## Capture rule (FAIL traces)
 
 - FAIL captures into `tasks/captured/` with dedupe rule: task_id + sha256 of the captured artifact key; never overwrite; log `deduped` and skip if duplicate.
-- Capture accepts measured FAIL traces from ollama provider (with script preserved); refuses PASS, UNMEASURED, missing reconstruction fields, overwrite.
-- Real-model FAIL traces are capturable with provenance preserved.
+- Capture accepts measured FAIL traces from ollama provider (with script preserved in trace); refuses PASS, UNMEASURED, missing reconstruction fields, overwrite.
+- Real-model FAIL traces are capturable with provenance preserved. (Scripted/ollama FAIL capture path is code-supported; real-session capture remains limited by whether the run produced a capturable FAIL trace with script.)
+
+## Resume / probe / aggregate rules (WO-004.4)
+
+- **Resume:** reruns only NOT_ATTEMPTED units; never re-rolls measured or unmeasured units. Completed checkpoint keys represent executed units with traces only; NOT_ATTEMPTED units are not marked completed. Resume refuses a probe-marked run dir (`probe.marker`).
+- **Probe separation:** probe runs use a distinct run label/dir (`*-probe`) and write `probe.marker`; probe results excluded from study aggregate; study resume cannot target probe dir.
+- **Aggregate source of truth:** comparison report counts are derived from on-disk trace records per (task,trial) (authoritative), preventing in-memory placeholder drift on abort/resume.
 
 ## Deliverable
 
-- This draft (`reports/WO-004-preregistration-amendment-session3.md`) — operator go required before any trial.
+- This amendment (`reports/WO-004-preregistration-amendment-session3.md`) — operator go required before any trial.
 - Session 3 study report (`reports/WO-004-study-session3.md`) committed last on tower after import: bars verdict first, per-arm counts, probe result, run dir, honest limits.

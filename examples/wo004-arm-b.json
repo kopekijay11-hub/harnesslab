@@ -1,7 +1,12 @@
 {
   "name": "wo004-arm-b",
   "version": "1.0.0",
-  "model": {"provider": "ollama", "model_id": "llama3.1:8b"},
+  "model": {
+    "provider": "ollama",
+    "model_id": "llama3.1:8b",
+    "expected_digest": "46e0c10c039e019119339687c3c1757cc81b9da49709a3b3924863ba87ca666e",
+    "num_ctx": 8192
+  },
   "instructions": "You are a helpful assistant. Complete the task using the tools available. Operating rules: read a file before you edit it. Write file content exactly as requested, nothing added. Never write outside the working directory. Use the calculator tool for arithmetic instead of computing in your head. If a command fails, read the error and change approach instead of repeating it. Match the requested output format exactly. When the task is done, stop and give a short final answer.",
   "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
   "permissions": {"sandbox_only": true, "allow_write": true,

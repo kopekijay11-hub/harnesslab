@@ -70,7 +70,8 @@ class OllamaProvider:
     def __init__(self, model_id: str, host: str = "http://localhost:11434",
                  timeout: float = 120.0, temperature: float | None = None,
                  seed: int | None = None, expected_digest: str | None = None,
-                 max_retries: int = 0, retry_delay: float = 1.0) -> None:
+                 max_retries: int = 0, retry_delay: float = 1.0,
+                 num_ctx: int | None = 8192) -> None:
         self.model_id = model_id
         self.host = host.rstrip("/")
         self.timeout = timeout
@@ -79,6 +80,7 @@ class OllamaProvider:
         self.expected_digest = expected_digest
         self.max_retries = max_retries
         self.retry_delay = retry_delay
+        self.num_ctx = num_ctx if num_ctx is not None else 8192
         self._last_retries = 0
 
     def preflight(self) -> dict[str, Any]:
@@ -95,6 +97,7 @@ class OllamaProvider:
             "model_digest_actual": None,
             "model_digest_expected": self.expected_digest,
             "digest_verified": "not-declared" if not self.expected_digest else False,
+            "num_ctx": self.num_ctx,
         }
         # /api/version
         try:
@@ -173,6 +176,8 @@ class OllamaProvider:
             options["temperature"] = temp
         if seed is not None or self.seed is not None:
             options["seed"] = seed if seed is not None else self.seed
+        if self.num_ctx is not None:
+            options["num_ctx"] = self.num_ctx
         if options:
             payload["options"] = options
         data = json.dumps(payload).encode("utf-8")

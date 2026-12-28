@@ -111,11 +111,13 @@ def _task_stats(results) -> dict:
     return _stats(results)
 
 
-def _make_provider(harness, temperature: float | None, timeout: float | None = None):
+def _make_provider(harness, temperature: float | None, timeout: float | None = None,
+                    num_ctx: int | None = None):
     if harness.model.provider == "ollama":
         return OllamaProvider(harness.model.model_id, temperature=temperature,
                               expected_digest=getattr(harness.model, "expected_digest", None),
-                              timeout=timeout if timeout is not None else (harness.model.timeout or 120.0))
+                              timeout=timeout if timeout is not None else (harness.model.timeout or 120.0),
+                              num_ctx=num_ctx if num_ctx is not None else getattr(harness.model, "num_ctx", None))
     return None
 
 
@@ -130,6 +132,7 @@ def _provenance_for(harness, provider, venue: str, session_id: str) -> dict[str,
         "model_digest_expected": getattr(harness.model, "expected_digest", None),
         "model_digest_actual": None,
         "digest_verified": "not-declared",
+        "num_ctx": getattr(harness.model, "num_ctx", None),
     }
     if provider is not None and hasattr(provider, "host"):
         prov["endpoint_host"] = provider.host
@@ -172,9 +175,6 @@ def _load_existing_trace(traces_dir: str, task_id: str, trial_index: int):
     for name in sorted(os.listdir(traces_dir)):
         if not name.endswith(".json"):
             continue
-        if f"-trial{trial_index}.json" not in name and not (trial_index == 0 and "-trial" not in name):
-            # be lenient
-            pass
         path = os.path.join(traces_dir, name)
         try:
             with open(path, "r", encoding="utf-8") as fh:
@@ -209,17 +209,60 @@ def _run_unit(harness, task, run_dir: str, task_index: int, trial_index: int,
     For ollama providers, a health check runs before the trial; an unhealthy
     provider yields a provider-failure UNMEASURED result without invoking the
     model, counted through the existing fail-fast accounting."""
-    if key in completed and existing_trace is not None:
-        return _ResultFromTrace(existing_trace)
+    if key in completed:
+        if existing_trace is not None:
+            return _ResultFromTrace(existing_trace)
+        # Completed-but-no-trace means the unit was recorded as NOT_ATTEMPTED
+        # (abort placeholder). Resume must not re-roll measured/unmeasured trials;
+        # only NOT_ATTEMPTED units are rerun, and they produce a real trace.
+        return _NotAttempted(task.id)
     if provider is not None and hasattr(provider, "health_check") and not provider.health_check():
         from .loop import LoopResult
-        return LoopResult(
+        result = LoopResult(
             task_id=task.id, verdict="UNMEASURED",
             reason="provider failed before checks exercised: provider unhealthy",
             stop_reason=None, steps=0, seconds=0.0,
             final_answer="", context_summary="",
             tool_calls=[], permission_events=[], approval_events=[], checks=[],
         )
+        # Persist trace so aggregate/resume sees a real executed unit (not NOT_ATTEMPTED).
+        trace_dir = os.path.join(run_dir, "traces")
+        os.makedirs(trace_dir, exist_ok=True)
+        trace = {
+            "task_id": result.task_id,
+            "verdict": result.verdict,
+            "reason": result.reason,
+            "stop_reason": result.stop_reason,
+            "steps": result.steps,
+            "seconds": round(result.seconds, 6),
+            "provider_retries": getattr(provider, "_last_retries", 0),
+            "final_answer": result.final_answer,
+            "context_summary": result.context_summary,
+            "tool_calls": result.tool_calls,
+            "permission_events": result.permission_events,
+            "approval_events": result.approval_events,
+            "checks": result.checks,
+            "temperature": temperature,
+            "seed": seed,
+            "trial": trial_index,
+            "num_ctx": getattr(provider, "num_ctx", getattr(harness.model, "num_ctx", None)),
+            "prompt": task.prompt,
+            "setup_files": task.setup_files,
+            "checks_declared": task.checks,
+            "script": task.script,
+            "required_tools": task.required_tools,
+            "write_approvals": task.write_approvals,
+            "harness": {"name": harness.name, "version": harness.version,
+                        "model": f"{harness.model.provider}:{harness.model.model_id}"},
+        }
+        if provenance is not None:
+            trace["provenance"] = provenance
+        safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in task.id)
+        suffix = f"-trial{trial_index}" if trial_index else ""
+        trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}{suffix}.json")
+        with open(trace_path, "w", encoding="utf-8") as fh:
+            json.dump(trace, fh, indent=2)
+        return result
     return run_task(harness, task, run_dir, task_index, trial_index=trial_index,
                     provider=provider, temperature=temperature, seed=seed,
                     provenance=provenance)
@@ -227,6 +270,8 @@ def _run_unit(harness, task, run_dir: str, task_index: int, trial_index: int,
 
 def _save_interleaved_checkpoint(state: dict, completed_a: set, completed_b: set,
                                  checkpoint_path: str) -> None:
+    # Only real executed units (measured/unmeasured) are "completed". NOT_ATTEMPTED
+    # units are intentionally absent so resume reruns them.
     state.setdefault("arms", {}).setdefault("a", {})["completed"] = sorted(completed_a)
     state.setdefault("arms", {}).setdefault("b", {})["completed"] = sorted(completed_b)
     _atomic_write_json(checkpoint_path, state)
@@ -249,6 +294,7 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     for i, task in enumerate(tasks):
         for j in range(trials):
             if aborted_reason is not None:
+                # Not attempted: do NOT mark completed so a resume can run them.
                 results_a.append(_NotAttempted(task.id))
                 results_b.append(_NotAttempted(task.id))
                 continue
@@ -258,37 +304,45 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
             tr_a = _load_existing_trace(os.path.join(dir_a, "traces"), task.id, j)
             tr_b = _load_existing_trace(os.path.join(dir_b, "traces"), task.id, j)
             # --- Arm A unit ---
+            was_cached_a = key_a in completed_a and tr_a is not None
             r_a = _run_unit(harness_a, task, dir_a, i, j, seed, temperature,
                             provider_a, provenance_a, key_a, completed_a, tr_a)
             results_a.append(r_a)
-            completed_a.add(key_a)
+            # Mark completed only when a real trace/result exists (measured or unmeasured).
+            # NOT_ATTEMPTED is never marked completed.
+            if getattr(r_a, "verdict", None) != "NOT_ATTEMPTED":
+                completed_a.add(key_a)
             _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
-            if _is_provider_failure(r_a):
-                consecutive += 1
-            else:
-                consecutive = 0
-            if fail_fast and consecutive >= fail_fast:
-                aborted_reason = (
-                    f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
-                    f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
-                results_b.append(_NotAttempted(task.id))
-                completed_b.add(key_b)
-                _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
-                continue
+            if not was_cached_a:
+                if _is_provider_failure(r_a):
+                    consecutive += 1
+                else:
+                    consecutive = 0
+                if fail_fast and consecutive >= fail_fast:
+                    aborted_reason = (
+                        f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
+                        f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
+                    # B for this pair was not attempted; do not mark completed.
+                    results_b.append(_NotAttempted(task.id))
+                    _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
+                    continue
             # --- Arm B unit ---
+            was_cached_b = key_b in completed_b and tr_b is not None
             r_b = _run_unit(harness_b, task, dir_b, i, j, seed, temperature,
                             provider_b, provenance_b, key_b, completed_b, tr_b)
             results_b.append(r_b)
-            completed_b.add(key_b)
+            if getattr(r_b, "verdict", None) != "NOT_ATTEMPTED":
+                completed_b.add(key_b)
             _save_interleaved_checkpoint(state, completed_a, completed_b, checkpoint_path)
-            if _is_provider_failure(r_b):
-                consecutive += 1
-            else:
-                consecutive = 0
-            if fail_fast and consecutive >= fail_fast:
-                aborted_reason = (
-                    f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
-                    f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
+            if not was_cached_b:
+                if _is_provider_failure(r_b):
+                    consecutive += 1
+                else:
+                    consecutive = 0
+                if fail_fast and consecutive >= fail_fast:
+                    aborted_reason = (
+                        f"aborted after {consecutive} consecutive provider-failure UNMEASURED trials "
+                        f"(fail_fast={fail_fast}); remaining trials marked NOT_ATTEMPTED")
     state.setdefault("arms", {}).setdefault("a", {})["completed"] = sorted(completed_a)
     state.setdefault("arms", {}).setdefault("b", {})["completed"] = sorted(completed_b)
     state.setdefault("arms", {}).setdefault("a", {})["aborted_reason"] = aborted_reason
@@ -302,15 +356,22 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             fail_fast_consecutive_unmeasured: int = 3,
             timeout: float | None = None,
             resume_dir: str | None = None, venue: str = "local",
-            session_id: str | None = None) -> str:
+            session_id: str | None = None, num_ctx: int | None = None,
+            run_label: str | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
 
-    provider_a = _make_provider(harness_a, temperature, timeout=timeout)
-    provider_b = _make_provider(harness_b, temperature, timeout=timeout)
+    provider_a = _make_provider(harness_a, temperature, timeout=timeout, num_ctx=num_ctx)
+    provider_b = _make_provider(harness_b, temperature, timeout=timeout, num_ctx=num_ctx)
     session_id = session_id or str(uuid.uuid4())
     prov_a = _provenance_for(harness_a, provider_a, venue, session_id)
     prov_b = _provenance_for(harness_b, provider_b, venue, session_id)
+    if num_ctx is not None:
+        prov_a["num_ctx"] = num_ctx
+        prov_b["num_ctx"] = num_ctx
+    elif provider_a is not None and getattr(provider_a, "num_ctx", None) is not None:
+        prov_a["num_ctx"] = provider_a.num_ctx
+        prov_b["num_ctx"] = getattr(provider_b, "num_ctx", prov_a["num_ctx"])
 
     # Preflight before any trial/output dir side effects beyond reading config.
     if provider_a is not None and hasattr(provider_a, "preflight"):
@@ -324,6 +385,11 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
         checkpoint_path = os.path.join(report_dir, "checkpoint.json")
         if not os.path.isfile(checkpoint_path):
             raise PreflightError(f"cannot resume: checkpoint.json not found in {resume_dir}")
+        probe_marker = os.path.join(report_dir, "probe.marker")
+        if os.path.exists(probe_marker):
+            raise PreflightError(
+                f"cannot resume: {resume_dir} is a probe run (probe.marker present); "
+                f"probe results are excluded from study aggregate. Use a study run dir.")
         with open(checkpoint_path, "r", encoding="utf-8") as fh:
             state = json.load(fh)
         # validate identity
@@ -348,9 +414,14 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
         session_id = prov_a.get("session_id", session_id)
     else:
         stamp = _now_stamp_compare()
-        report_dir = os.path.join(RESULTS_DIR, f"{stamp}-compare")
+        label = (run_label or "").strip().lower()
+        suffix = f"-{label}" if label else "-compare"
+        report_dir = os.path.join(RESULTS_DIR, f"{stamp}{suffix}")
         os.makedirs(report_dir, exist_ok=True)
         checkpoint_path = os.path.join(report_dir, "checkpoint.json")
+        if label == "probe":
+            with open(os.path.join(report_dir, "probe.marker"), "w", encoding="utf-8") as fh:
+                fh.write("probe run: excluded from study aggregate\n")
         identity = {
             "harness_a_path": harness_a_path,
             "harness_b_path": harness_b_path,
@@ -367,6 +438,7 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             "identity": identity,
             "provenance": {"a": prov_a, "b": prov_b},
             "arms": {"a": {"completed": []}, "b": {"completed": []}},
+            "run_label": (run_label or "compare"),
         }
         _atomic_write_json(checkpoint_path, state)
 
@@ -387,7 +459,7 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
 
     report = _build_report(harness_a, harness_b, harness_a_path, harness_b_path,
                            taskset_dir, results_a, results_b, trials, temperature, seed_base,
-                           prov_a, prov_b, abort_a, abort_b)
+                           prov_a, prov_b, abort_a, abort_b, report_dir=report_dir)
     report["report_dir"] = report_dir
     _atomic_write_json(os.path.join(report_dir, "comparison.json"), report)
     _write_compare_md(report_dir, report, harness_a, harness_b, taskset_dir, trials, temperature, seed_base)
@@ -398,16 +470,37 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     return report_dir
 
 
+def _collect_results_from_traces(run_dir: str, tasks: list, trials: int) -> list:
+    """Authoritative result list: one entry per (task, trial) in deterministic order.
+    Uses trace file if present; otherwise NOT_ATTEMPTED. This makes report counts
+    derive from completed trial records exactly."""
+    traces_dir = os.path.join(run_dir, "traces")
+    out = []
+    for task in tasks:
+        for j in range(trials):
+            tr = _load_existing_trace(traces_dir, task.id, j)
+            if tr is not None:
+                out.append(_ResultFromTrace(tr))
+            else:
+                out.append(_NotAttempted(task.id))
+    return out
+
+
 def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_dir,
                   results_a, results_b, trials, temperature, seed_base, prov_a, prov_b,
-                  abort_a, abort_b) -> dict[str, Any]:
+                  abort_a, abort_b, *, report_dir: str | None = None) -> dict[str, Any]:
+    # Authoritative source: traces on disk when available (reconciles partial/abort runs).
+    tasks = load_task_set(taskset_dir)
+    if report_dir is not None:
+        results_a = _collect_results_from_traces(os.path.join(report_dir, "a"), tasks, trials)
+        results_b = _collect_results_from_traces(os.path.join(report_dir, "b"), tasks, trials)
     by_id_a: dict[str, list] = {}
     for r in results_a:
         by_id_a.setdefault(r.task_id, []).append(r)
     by_id_b: dict[str, list] = {}
     for r in results_b:
         by_id_b.setdefault(r.task_id, []).append(r)
-    task_ids = sorted(set(by_id_a) | set(by_id_b))
+    task_ids = [t.id for t in tasks]
     task_index = {tid: i for i, tid in enumerate(task_ids)}
     stats_a = _task_stats(results_a)
     stats_b = _task_stats(results_b)

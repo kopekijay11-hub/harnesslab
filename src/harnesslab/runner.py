@@ -62,6 +62,7 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
         "temperature": temperature,
         "seed": seed,
         "trial": trial_index,
+        "num_ctx": getattr(provider, "num_ctx", getattr(harness.model, "num_ctx", None)),
         # Reconstruction fields (WO-002 trace schema extension): enough to
         # rebuild the task from the trace alone.
         "prompt": task.prompt,

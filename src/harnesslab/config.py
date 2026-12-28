@@ -68,6 +68,7 @@ class ModelConfig:
     model_id: str
     expected_digest: str | None = None
     timeout: float | None = None
+    num_ctx: int | None = None
 
 
 @dataclass
@@ -134,7 +135,7 @@ def parse_harness(data: Any) -> HarnessConfig:
 
     model_data = data.get("model")
     _require(_is_dict(model_data), "harness 'model' must be an object")
-    _reject_unknown(model_data, {"provider","model_id","expected_digest","digest","timeout"}, "harness.model")
+    _reject_unknown(model_data, {"provider","model_id","expected_digest","digest","timeout","num_ctx"}, "harness.model")
     provider = model_data.get("provider")
     _require(provider in PROVIDERS, f"unsupported model provider {provider!r}; supported: {PROVIDERS}")
     model_id = model_data.get("model_id")
@@ -150,6 +151,12 @@ def parse_harness(data: Any) -> HarnessConfig:
         _require(isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0,
                  "harness 'model.timeout' must be a positive number when provided")
         timeout = float(timeout)
+
+    num_ctx = model_data.get("num_ctx")
+    if num_ctx is not None:
+        _require(isinstance(num_ctx, int) and not isinstance(num_ctx, bool) and num_ctx >= 1,
+                 "harness 'model.num_ctx' must be an integer >= 1 when provided")
+    
 
     instructions = data.get("instructions")
     _require(_is_str(instructions), "harness 'instructions' must be a string")
@@ -193,7 +200,7 @@ def parse_harness(data: Any) -> HarnessConfig:
         name=name.strip(),
         version=version.strip(),
         model=ModelConfig(provider=provider, model_id=model_id.strip(),
-                          expected_digest=expected_digest, timeout=timeout),
+                          expected_digest=expected_digest, timeout=timeout, num_ctx=num_ctx),
         instructions=instructions,
         tools_allowed=tools_allowed,
         permissions=permissions,
