@@ -54,10 +54,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"run complete: {run_dir}")
         return 0
     if command == "compare":
-        if len(argv) != 4:
+        if len(argv) < 3:
             print("usage: harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
+            print("       [--trials K] [--temperature T] [--seed-base N]", file=sys.stderr)
             return 2
-        report_dir = compare(argv[1], argv[2], argv[3])
+        harness_a = argv[1]
+        harness_b = argv[2]
+        taskset = argv[3]
+        rest = argv[4:]
+        trials = 1
+        temperature = None
+        seed_base = 20261227
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--trials" and i + 1 < len(rest):
+                trials = int(rest[i + 1]); i += 2
+            elif rest[i] == "--temperature" and i + 1 < len(rest):
+                temperature = float(rest[i + 1]); i += 2
+            elif rest[i] == "--seed-base" and i + 1 < len(rest):
+                seed_base = int(rest[i + 1]); i += 2
+            else:
+                print(f"unknown argument: {rest[i]}", file=sys.stderr)
+                return 2
+        report_dir = compare(harness_a, harness_b, taskset,
+                             trials=trials, temperature=temperature,
+                             seed_base=seed_base)
         print(_compare_verdict_line(report_dir))
         print(f"comparison complete: {report_dir}")
         return 0

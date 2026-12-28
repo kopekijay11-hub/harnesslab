@@ -150,7 +150,9 @@ def _budget_stop_result(harness: HarnessConfig, task: Task, sandbox: Sandbox,
     )
 
 
-def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult:
+def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox,
+             provider=None, temperature: float | None = None,
+             seed: int | None = None) -> LoopResult:
     start = time.monotonic()
     tool_results: list[str] = []
     tool_calls: list[dict[str, Any]] = []
@@ -171,7 +173,8 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
             )
 
     try:
-        provider = ScriptedProvider(task.script)
+        if provider is None:
+            provider = ScriptedProvider(task.script)
         approval_iter = iter(task.write_approvals)
 
         while True:
@@ -189,7 +192,7 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox) -> LoopResult
 
             context = _build_context(harness, task, tool_results)
             try:
-                response = provider.next(context)
+                response = provider.next(context, temperature=temperature, seed=seed)
             except ProviderError as exc:
                 return LoopResult(task_id=task.id, verdict="UNMEASURED",
                                   reason=f"provider failed before checks exercised: {exc}",

@@ -32,11 +32,14 @@ def _setup_files(sandbox: Sandbox, setup_files: dict[str, str]) -> list[str]:
     return written
 
 
-def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) -> LoopResult:
+def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
+             trial_index: int = 0, provider=None,
+             temperature: float | None = None, seed: int | None = None) -> LoopResult:
     """Run one task in a fresh sandbox and write its trace JSON."""
     sandbox = Sandbox(os.path.join(run_dir, "sandboxes", task.id))
     _setup_files(sandbox, task.setup_files)
-    result = run_loop(harness, task, sandbox)
+    result = run_loop(harness, task, sandbox, provider=provider,
+                      temperature=temperature, seed=seed)
     trace_dir = os.path.join(run_dir, "traces")
     os.makedirs(trace_dir, exist_ok=True)
     trace: dict[str, Any] = {
@@ -52,6 +55,9 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) 
         "permission_events": result.permission_events,
         "approval_events": result.approval_events,
         "checks": result.checks,
+        "temperature": temperature,
+        "seed": seed,
+        "trial": trial_index,
         # Reconstruction fields (WO-002 trace schema extension): enough to
         # rebuild the task from the trace alone.
         "prompt": task.prompt,
@@ -64,7 +70,8 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int) 
                     "model": f"{harness.model.provider}:{harness.model.model_id}"},
     }
     safe_name = "".join(c if c.isalnum() or c in "-._" else "_" for c in task.id)
-    trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}.json")
+    suffix = f"-trial{trial_index}" if trial_index else ""
+    trace_path = os.path.join(trace_dir, f"{task_index:02d}-{safe_name}{suffix}.json")
     with open(trace_path, "w", encoding="utf-8") as fh:
         json.dump(trace, fh, indent=2)
     return result
@@ -151,9 +158,17 @@ def run(harness_path: str, taskset_dir: str) -> str:
     return run_dir
 
 
-def run_for_compare(harness: HarnessConfig, taskset_dir: str, run_dir: str) -> list[LoopResult]:
+def run_for_compare(harness: HarnessConfig, taskset_dir: str, run_dir: str,
+                    trials: int = 1, temperature: float | None = None,
+                    seed_base: int | None = None, provider=None) -> list[LoopResult]:
+    """Run every task K times per arm. Paired seed: task i, trial j ->
+    seed_base + i*100 + j, identical in both arms."""
     tasks = load_task_set(taskset_dir)
     results: list[LoopResult] = []
     for i, task in enumerate(tasks):
-        results.append(run_task(harness, task, run_dir, i))
+        for j in range(trials):
+            seed = seed_base + i * 100 + j if seed_base is not None else None
+            results.append(run_task(harness, task, run_dir, i, trial_index=j,
+                                    provider=provider, temperature=temperature,
+                                    seed=seed))
     return results

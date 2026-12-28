@@ -35,7 +35,8 @@ class ScriptedProvider:
         self._script = list(script)
         self._index = 0
 
-    def next(self, context: str) -> ModelResponse:  # context ignored by design
+    def next(self, context: str, temperature: float | None = None,
+             seed: int | None = None) -> ModelResponse:  # context/temp/seed ignored by design
         if self._index >= len(self._script):
             raise ProviderError("script exhausted: no final answer produced")
         step = self._script[self._index]
@@ -56,18 +57,35 @@ class OllamaProvider:
     """
 
     def __init__(self, model_id: str, host: str = "http://localhost:11434",
-                 timeout: float = 30.0) -> None:
+                 timeout: float = 30.0, temperature: float | None = None,
+                 seed: int | None = None) -> None:
         self.model_id = model_id
         self.host = host.rstrip("/")
         self.timeout = timeout
+        self.temperature = temperature
+        self.seed = seed
 
-    def next(self, context: str) -> ModelResponse:
+    def next(self, context: str, temperature: float | None = None,
+             seed: int | None = None) -> ModelResponse:
         messages = [
             {"role": "system", "content": "You are an agent. Use tools when helpful, then give a final answer."},
             {"role": "user", "content": context},
         ]
         tools = self._tool_schemas()
-        payload = {"model": self.model_id, "messages": messages, "tools": tools, "stream": False}
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "messages": messages,
+            "tools": tools,
+            "stream": False,
+        }
+        options: dict[str, Any] = {}
+        temp = temperature if temperature is not None else self.temperature
+        if temp is not None:
+            options["temperature"] = temp
+        if seed is not None or self.seed is not None:
+            options["seed"] = seed if seed is not None else self.seed
+        if options:
+            payload["options"] = options
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.host + "/api/chat",
