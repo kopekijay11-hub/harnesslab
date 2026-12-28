@@ -390,9 +390,15 @@ def test_trace_and_capture_endpoints(tmp_path, monkeypatch):
 
     status, result = _request(port, token, "POST", "/api/capture", {
         "run_dir": run_dir_a, "task_id": "t1", "out_dir": out_dir})
-    assert status == 400
-    err = result.get("error", "").lower()
-    assert "overwrite" in err or "refus" in err
+    assert status == 200, (status, result)
+    assert "task_path" in result and result["task_path"]
+
+    # Second capture of same task+artifact: deduped (200), not overwrite (400).
+    status, result = _request(port, token, "POST", "/api/capture", {
+        "run_dir": run_dir_a, "task_id": "t1", "out_dir": out_dir})
+    assert status == 200, (status, result)
+    assert result.get("deduped") is True
+    assert "deduped" in result.get("plain_english", "").lower()
 
 
 def test_nonlocal_host_refused_without_allow_remote(monkeypatch, tmp_path):

@@ -166,18 +166,96 @@ def test_capture_refuses_missing_fields(tmp_path, monkeypatch):
     assert "missing reconstruction fields" in str(exc.value)
 
 
+def test_capture_accepts_ollama_fail_trace(tmp_path, monkeypatch):
+    harness = parse_harness(dict(HARNESS, **{"model": {"provider": "ollama", "model_id": "llama3"}}))
+    task = parse_task({
+        "id": "ollfail", "prompt": "x", "setup_files": {},
+        "checks": [{"type": "output_contains", "text": "never"}],
+        "script": [{"type": "final", "answer": "wrong"}],
+        "required_tools": [], "write_approvals": [],
+    })
+    result = run_loop(harness, task, _sandbox())
+    assert result.verdict == "FAIL"
+    # Build an ollama-shaped trace with a script (FAIL verdict).
+    run_dir = os.path.join(str(tmp_path), "run")
+    traces_dir = os.path.join(run_dir, "traces")
+    os.makedirs(traces_dir, exist_ok=True)
+    trace = {
+        "task_id": "ollfail", "verdict": "FAIL", "reason": "one or more checks failed",
+        "stop_reason": None, "steps": 0, "seconds": 1.0, "final_answer": "",
+        "context_summary": "", "tool_calls": [], "permission_events": [],
+        "approval_events": [], "checks": [], "prompt": "x", "setup_files": {},
+        "checks_declared": task.checks, "script": task.script,
+        "required_tools": [], "write_approvals": [],
+        "harness": {"name": harness.name, "version": harness.version,
+                    "model": "ollama:llama3"},
+    }
+    trace_path = os.path.join(traces_dir, "00-ollfail.json")
+    with open(trace_path, "w") as fh:
+        json.dump(trace, fh)
+    out_dir = os.path.join(str(tmp_path), "out")
+    os.makedirs(out_dir, exist_ok=True)
+    res = capture(run_dir, "ollfail", out_dir)
+    assert res["plain_english"]
+    assert os.path.exists(res["task_path"])
+    assert res.get("deduped") is False
+    with open(res["task_path"]) as fh:
+        captured = json.load(fh)
+    assert captured["provenance"]["original_verdict"] == "FAIL"
+    assert captured["provenance"]["harness_model"] == "ollama:llama3"
+
+
+def test_capture_dedupe_skips_duplicate(tmp_path, monkeypatch):
+    harness = parse_harness(dict(HARNESS))
+    task = parse_task({
+        "id": "dedupe1", "prompt": "x", "setup_files": {},
+        "checks": [{"type": "output_contains", "text": "never"}],
+        "script": [{"type": "final", "answer": "wrong"}],
+        "required_tools": [], "write_approvals": [],
+    })
+    result = run_loop(harness, task, _sandbox())
+    run_dir, tid = _build_trace(tmp_path, harness, task, result)
+    out_dir = os.path.join(str(tmp_path), "out")
+    os.makedirs(out_dir, exist_ok=True)
+    # First capture.
+    res1 = capture(run_dir, tid, out_dir)
+    assert res1.get("deduped") is False
+    # Second capture of same task + same artifact -> deduped, not overwritten.
+    res2 = capture(run_dir, tid, out_dir)
+    assert res2.get("deduped") is True
+    assert "deduped" in res2["plain_english"].lower()
+    # Only one file exists.
+    files = [f for f in os.listdir(out_dir) if f.endswith(".json")]
+    assert len(files) == 1
+
+
 def test_capture_refuses_non_scripted_no_script(tmp_path, monkeypatch):
     harness = parse_harness(dict(HARNESS, **{"model": {"provider": "ollama", "model_id": "llama3"}}))
     task = parse_task({
         "id": "fail4", "prompt": "x", "setup_files": {},
         "checks": [{"type": "output_contains", "text": "never"}],
-        "script": [],
+        "script": [],  # empty script!
         "required_tools": [], "write_approvals": [],
     })
-    result = run_loop(harness, task, _sandbox())
-    run_dir, tid = _build_trace(tmp_path, harness, task, result, provider="ollama")
+    # Build a FAIL trace with an ollama provider and an empty script directly.
+    run_dir = os.path.join(str(tmp_path), "run")
+    traces_dir = os.path.join(run_dir, "traces")
+    os.makedirs(traces_dir, exist_ok=True)
+    trace = {
+        "task_id": "fail4", "verdict": "FAIL", "reason": "one or more checks failed",
+        "stop_reason": None, "steps": 0, "seconds": 1.0, "final_answer": "",
+        "context_summary": "", "tool_calls": [], "permission_events": [],
+        "approval_events": [], "checks": [], "prompt": "x", "setup_files": {},
+        "checks_declared": task.checks, "script": [],
+        "required_tools": [], "write_approvals": [],
+        "harness": {"name": harness.name, "version": harness.version,
+                    "model": "ollama:llama3"},
+    }
+    trace_path = os.path.join(traces_dir, "00-fail4.json")
+    with open(trace_path, "w") as fh:
+        json.dump(trace, fh)
     out_dir = os.path.join(str(tmp_path), "out")
     os.makedirs(out_dir, exist_ok=True)
     with pytest.raises(CaptureError) as exc:
-        capture(run_dir, tid, out_dir)
+        capture(run_dir, "fail4", out_dir)
     assert "no script to replay" in str(exc.value)

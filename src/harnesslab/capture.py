@@ -1,14 +1,17 @@
 """Failure-to-eval capture.
 
-Captures a FAIL or UNMEASURED task from a trace as a new task JSON in an
-output taskset, preserving prompt/setup_files/checks/script/required_tools/
-approval decision plus a provenance block. Refuses PASS tasks, overwrites,
-traces missing reconstruction fields, and non-scripted traces with no
-script to replay.
+Captures a FAIL task from a trace as a new task JSON in an output taskset,
+preserving prompt/setup_files/checks/script/required_tools/approval decision
+plus a provenance block. Refuses PASS tasks, UNMEASURED tasks, overwrites,
+and traces missing reconstruction fields. Accepts scripted and ollama (or
+any provider) traces that carry a script to replay. Applies a dedupe rule:
+task_id + sha256 of the captured artifact; a duplicate is logged and skipped,
+never overwritten.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -22,6 +25,10 @@ REQUIRED_TRACE_FIELDS = [
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _find_trace(run_dir: str, task_id: str) -> str | None:
@@ -57,24 +64,21 @@ def capture(run_dir: str, task_id: str, out_dir: str,
             f"trace {trace_path} is missing reconstruction fields: {', '.join(missing)}")
 
     harness_info = trace.get("harness") or {}
-    provider = (harness_info.get("model") or "").split(":")[0]
 
     if trace.get("verdict") == "PASS":
         raise CaptureError(
-            f"refusing to capture PASS task {task_id!r}: only FAIL or UNMEASURED tasks can be captured")
-
-    if provider != "scripted" or not trace.get("script"):
+            f"refusing to capture PASS task {task_id!r}: only FAIL tasks can be captured")
+    if trace.get("verdict") == "UNMEASURED":
         raise CaptureError(
-            f"refusing to capture {task_id!r}: non-scripted trace has no script to replay")
+            f"refusing to capture UNMEASURED task {task_id!r}: only FAIL tasks can be captured")
+
+    if not trace.get("script"):
+        raise CaptureError(
+            f"refusing to capture {task_id!r}: trace has no script to replay")
 
     if capture_id is None:
         date = datetime.now(timezone.utc).strftime("%Y%m%d")
         capture_id = f"{task_id}-captured-{date}"
-
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, f"{capture_id}.json")
-    if os.path.exists(out_path):
-        raise CaptureError(f"refusing to overwrite existing task file: {out_path}")
 
     captured_task = {
         "id": capture_id,
@@ -97,15 +101,46 @@ def capture(run_dir: str, task_id: str, out_dir: str,
         },
     }
 
+    artifact_bytes = json.dumps(captured_task, indent=2).encode("utf-8")
+    artifact_sha = _sha256_bytes(artifact_bytes)
+
+    # Dedupe: task_id + artifact sha256 key. Skip (never overwrite) if any
+    # existing captured file shares this key.
+    os.makedirs(out_dir, exist_ok=True)
+    for name in sorted(os.listdir(out_dir)):
+        if not name.endswith(".json"):
+            continue
+        existing_path = os.path.join(out_dir, name)
+        try:
+            with open(existing_path, "r", encoding="utf-8") as efh:
+                existing = json.load(efh)
+        except (OSError, ValueError):
+            continue
+        existing_id = existing.get("id", "") or ""
+        if not (existing_id == task_id or existing_id.startswith(task_id + "-")):
+            continue
+        existing_bytes = json.dumps(existing, indent=2).encode("utf-8")
+        if _sha256_bytes(existing_bytes) == artifact_sha:
+            plain_english = (
+                f"deduped {task_id!r} as {capture_id!r}: identical artifact already "
+                f"captured at {existing_path}")
+            return {"plain_english": plain_english, "task_path": existing_path,
+                    "task": existing, "deduped": True}
+
+    out_path = os.path.join(out_dir, f"{capture_id}.json")
+    if os.path.exists(out_path):
+        raise CaptureError(f"refusing to overwrite existing task file: {out_path}")
+
     with open(out_path, "w", encoding="utf-8") as fh:
-        json.dump(captured_task, fh, indent=2)
+        fh.write(artifact_bytes.decode("utf-8"))
 
     plain_english = (
         f"captured {task_id!r} as {capture_id!r} "
         f"(original verdict {trace.get('verdict')}, {harness_info.get('name')} "
         f"v{harness_info.get('version')}) -> {out_path}"
     )
-    return {"plain_english": plain_english, "task_path": out_path, "task": captured_task}
+    return {"plain_english": plain_english, "task_path": out_path, "task": captured_task,
+            "deduped": False}
 
 
 class CaptureError(Exception):
