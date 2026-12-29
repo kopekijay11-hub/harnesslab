@@ -166,6 +166,12 @@ script to replay. Every refusal is a clear message with a non-zero exit (CLI pri
 - Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed (was 107).
 - Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
+## WO-005 prep (no model run)
+
+- t04 fixed: `t04-instruction-following-under-distraction` now requires reading `notes/value.txt` + answering exact content; `required_tools=["read_file"]`; literal `OK`/0-step echo fails. Regression: `tests/test_wo005_t04.py`. Other starter tasks frozen.
+- Preregistration: `reports/WO-005-preregistration.md` (qwen3:14b, same A/B instructions as WO-004, 12 tasks incl fixed t04, 5 trials, temp 0.7, seed-base 20261229, interleaved, fail-fast 3, timeout 180, num_ctx 8192, bars ±6/flip ≥3/floor ≤12/missing-data least-favourable-fill, probe excluded, resume not-attempted only). WO-004 session-3 result disclosed as seen.
+- Configs: `examples/wo005-arm-{a,b}.json` (differ only name/instructions; qwen3:14b num_ctx 8192; `expected_digest=null` placeholder — probe records actual digest, amendment commits full digest BEFORE study, preflight hard-fails after). No Colab/units run.
+
 ## `harnesslab ui` — plain-English front door
 
 `harnesslab ui [--port 8765]` starts a local-only web server (stdlib

@@ -1,0 +1,16 @@
+{
+  "name": "wo005-arm-a",
+  "version": "1.0.0",
+  "model": {
+    "provider": "ollama",
+    "model_id": "qwen3:14b",
+    "expected_digest": null,
+    "num_ctx": 8192
+  },
+  "instructions": "You are a helpful assistant. Complete the task using the tools available.",
+  "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
+  "permissions": {"sandbox_only": true, "allow_write": true,
+                  "allow_network": false, "approval_before_write": true},
+  "budgets": {"max_steps": 5, "max_seconds": 180},
+  "sensors": []
+}
