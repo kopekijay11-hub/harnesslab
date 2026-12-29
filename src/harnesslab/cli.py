@@ -16,6 +16,7 @@ from .compare import compare
 from .config import ValidationError
 from .providers import PreflightError
 from .runner import run
+from .study import StudyError, run_study
 from .ui_server import make_server
 
 
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
         print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
         print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+        print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=sys.stderr)
         print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
         return 2
     command = argv[0]
@@ -118,14 +120,59 @@ def main(argv: list[str] | None = None) -> int:
             return _capture_main(argv[1:])
         if command == "ui":
             return _ui_main(argv[1:])
+        if command == "study":
+            return _study_main(argv[1:])
         print(f"unknown command: {command}", file=sys.stderr)
         return 2
     except PreflightError as exc:
         print(f"preflight refused: {exc}", file=sys.stderr)
         return 2
-    except (CaptureError, ValidationError, ValueError, OSError) as exc:
+    except (CaptureError, StudyError, ValidationError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+
+def _study_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab study")
+    parser.add_argument("harness_a")
+    parser.add_argument("harness_b")
+    parser.add_argument("taskset_dir")
+    parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--seed-base", type=int, default=20261229)
+    parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument("--num-ctx", type=int, default=8192)
+    parser.add_argument("--fail-fast", type=int, default=3)
+    parser.add_argument("--venue", default=os.environ.get("HARNESSLAB_VENUE", "local"))
+    parser.add_argument("--session-id", default=os.environ.get("HARNESSLAB_SESSION_ID"))
+    parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--probe-task", default=None)
+    parser.add_argument("--allow-no-gpu", action="store_true")
+    parser.add_argument("--amend-in-place", action="store_true")
+    args = parser.parse_args(argv)
+
+    study_root = run_study(
+        args.harness_a,
+        args.harness_b,
+        args.taskset_dir,
+        trials=args.trials,
+        temperature=args.temperature,
+        seed_base=args.seed_base,
+        fail_fast_consecutive_unmeasured=args.fail_fast,
+        timeout=args.timeout,
+        num_ctx=args.num_ctx,
+        venue=args.venue,
+        session_id=args.session_id,
+        output_dir=args.output_dir,
+        probe_task_id=args.probe_task,
+        allow_no_gpu=args.allow_no_gpu,
+        amend_in_place=args.amend_in_place,
+    )
+    print(_compare_verdict_line(os.path.join(study_root, "study")))
+    print(f"study complete: {study_root}")
+    return 0
 
 
 def _ui_main(argv: list[str]) -> int:

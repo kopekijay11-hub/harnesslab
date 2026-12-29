@@ -119,9 +119,24 @@ def load_harness(path: str) -> HarnessConfig:
     return parse_harness(data)
 
 
+SCHEMA_EXAMPLES: dict[str, str] = {
+    "harness": '{"name": "arm-a", "version": "1.0.0", "model": {"provider": "ollama", "model_id": "qwen3:14b"}, "instructions": "You are a helpful assistant."}',
+    "harness.model": '{"provider": "ollama", "model_id": "qwen3:14b", "expected_digest": null, "num_ctx": 8192, "timeout": 180}',
+    "harness.permissions": '{"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": true}',
+    "harness.budgets": '{"max_steps": 5, "max_seconds": 180}',
+    "sensor": '{"type": "output_contains", "text": "done"}',
+    "task": '{"id": "t01", "prompt": "Read file.", "checks": [{"type": "output_contains", "text": "ok"}]}',
+}
+
+
 def _reject_unknown(data: dict[str, Any], allowed: set[str], label: str) -> None:
     unknown = sorted(set(data.keys()) - allowed)
-    _require(not unknown, f"unknown {label} key(s): {unknown}")
+    if unknown:
+        example = SCHEMA_EXAMPLES.get(label, "")
+        ex_part = f"; example: {example}" if example else ""
+        raise ValidationError(
+            f"unknown {label} key(s): {unknown}; allowed keys: {sorted(allowed)}{ex_part}"
+        )
 
 
 def parse_harness(data: Any) -> HarnessConfig:

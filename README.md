@@ -172,6 +172,51 @@ script to replay. Every refusal is a clear message with a non-zero exit (CLI pri
 - Preregistration: `reports/WO-005-preregistration.md` (qwen3:14b, same A/B instructions as WO-004, 12 tasks incl fixed t04, 5 trials, temp 0.7, seed-base 20261229, interleaved, fail-fast 3, timeout 180, num_ctx 8192, bars ±6/flip ≥3/floor ≤12/missing-data least-favourable-fill, probe excluded, resume not-attempted only). WO-004 session-3 result disclosed as seen.
 - Configs: `examples/wo005-arm-{a,b}.json` (differ only name/instructions; qwen3:14b num_ctx 8192; `expected_digest=null` placeholder — probe records actual digest, amendment commits full digest BEFORE study, preflight hard-fails after). No Colab/units run.
 
+## `harnesslab study` — one-command study runner (WO-006)
+
+`harnesslab study` runs the entire gated A/B study in a single command (no manual cells):
+
+1. **Config & taskset validation** — rejects unknown keys (naming allowed keys + example) and empty inputs.
+2. **Budget projection** — prints task count, trials, total runs, max steps, timeout, `num_ctx`, and worst-case wall time.
+3. **Venue preflight** — checks GPU (`nvidia-smi`), `ollama` binary absolute path (with `zstd` install hint if missing), and `ollama serve` health + model availability.
+4. **Probe gate** — runs 1 trial per arm on the probe task (`--run-label probe`, excluded from study aggregate) and aborts if either arm is not measured.
+5. **Digest amendment gate** — records `model_digest_actual` before study trials, writes amended configs (`amended-configs/arm-{a,b}.json`), and hard-fails on any digest mismatch.
+6. **Interleaved study & verified artifacts** — runs paired interleaved trials, writes `study_report.json`, bundles `study-artifacts.zip` + `study-artifacts.zip.sha256`, and verifies the zip and hash before exiting.
+
+### Colab runbook (single command)
+
+```bash
+# 1. Ensure zstd + Ollama are installed, serve is running, and qwen3:14b is pulled:
+apt-get update && apt-get install -y zstd
+curl -fsSL https://ollama.com/install.sh | sh
+ollama serve &
+ollama pull qwen3:14b
+
+# 2. Run the full gated study in one command:
+python -m harnesslab.cli study \
+  examples/wo005-arm-a.json \
+  examples/wo005-arm-b.json \
+  tasks/starter \
+  --trials 5 --temperature 0.7 --seed-base 20261229 \
+  --timeout 180 --num-ctx 8192 --venue colab-t4 \
+  --output-dir runs/wo005-colab
+```
+
+### Tower runbook (scripted dry-run or local Ollama)
+
+```bash
+# Scripted dry-run (no model / no GPU needed):
+.venv/bin/python -m harnesslab.cli study \
+  examples/bare.json examples/guarded.json tasks/starter \
+  --trials 1 --output-dir /tmp/harnesslab-study-dryrun
+
+# Local Ollama study (add --allow-no-gpu if running CPU-only):
+.venv/bin/python -m harnesslab.cli study \
+  examples/wo005-arm-a.json examples/wo005-arm-b.json tasks/starter \
+  --trials 5 --temperature 0.7 --seed-base 20261229 \
+  --timeout 180 --num-ctx 8192 --venue tower
+```
+
 ## `harnesslab ui` — plain-English front door
 
 `harnesslab ui [--port 8765]` starts a local-only web server (stdlib

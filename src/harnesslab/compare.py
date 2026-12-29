@@ -357,7 +357,8 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             timeout: float | None = None,
             resume_dir: str | None = None, venue: str = "local",
             session_id: str | None = None, num_ctx: int | None = None,
-            run_label: str | None = None) -> str:
+            run_label: str | None = None,
+            output_dir: str | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
 
@@ -416,7 +417,7 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
         stamp = _now_stamp_compare()
         label = (run_label or "").strip().lower()
         suffix = f"-{label}" if label else "-compare"
-        report_dir = os.path.join(RESULTS_DIR, f"{stamp}{suffix}")
+        report_dir = output_dir if output_dir else os.path.join(RESULTS_DIR, f"{stamp}{suffix}")
         os.makedirs(report_dir, exist_ok=True)
         checkpoint_path = os.path.join(report_dir, "checkpoint.json")
         if label == "probe":

@@ -10,6 +10,7 @@ used in acceptance unless Joshua approves a real-model run.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -67,13 +68,16 @@ class OllamaProvider:
     reply content. All failures raise ProviderError; nothing is guessed.
     """
 
-    def __init__(self, model_id: str, host: str = "http://localhost:11434",
+    def __init__(self, model_id: str, host: str | None = None,
                  timeout: float = 120.0, temperature: float | None = None,
                  seed: int | None = None, expected_digest: str | None = None,
                  max_retries: int = 0, retry_delay: float = 1.0,
                  num_ctx: int | None = 8192) -> None:
         self.model_id = model_id
-        self.host = host.rstrip("/")
+        resolved_host = host if host is not None else os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+        if not resolved_host.startswith(("http://", "https://")):
+            resolved_host = "http://" + resolved_host
+        self.host = resolved_host.rstrip("/")
         self.timeout = timeout
         self.temperature = temperature
         self.seed = seed
