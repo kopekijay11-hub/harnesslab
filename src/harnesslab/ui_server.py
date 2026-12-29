@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from .compare import compare as _engine_compare
 from .capture import capture as _engine_capture, CaptureError
 from .config import ValidationError, load_harness, load_task_set, parse_harness
+from . import report as _report_mod
 from . import runner as _runner_mod
 
 EXAMPLES_DIR = "examples"
@@ -362,6 +363,15 @@ class HarnessLabUI:
                 return trace
         raise UiError(404, f"no trace for task {task_id!r} in {run_dir}")
 
+    # -- report ---------------------------------------------------------
+    def get_report_html(self, run_dir: str) -> str:
+        rdir = _resolve_safe(run_dir, must_be="dir")
+        try:
+            summary = _report_mod.build_one_page_report(rdir)
+        except _report_mod.ReportError as exc:
+            raise UiError(404, str(exc)) from exc
+        return _report_mod.render_report_html(summary)
+
     # -- capture --------------------------------------------------------
     def run_capture(self, run_dir: str, task_id: str, out_dir: str,
                     capture_id: str | None = None) -> dict:
@@ -463,6 +473,15 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 trace = self._app().get_trace(run_dir, task_id)
                 self._send_json(200, trace)
+            except Exception as exc:  # noqa: BLE001
+                self._handle_error(exc)
+            return
+        if path == "/api/report":
+            q = self._query()
+            run_dir = q.get("run_dir", [""])[0]
+            try:
+                html_body = self._app().get_report_html(run_dir)
+                self._send_html(html_body)
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
             return
@@ -695,7 +714,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="historyError" class="error" style="margin-bottom:8px;"></div>
     <table id="historyTable">
       <thead>
-        <tr><th>Run</th><th>Type</th><th>Verdict line</th></tr>
+        <tr><th>Run</th><th>Type</th><th>Verdict line</th><th>Report</th></tr>
       </thead>
       <tbody id="historyBody"></tbody>
     </table>
@@ -953,8 +972,22 @@ PAGE_HTML = """<!DOCTYPE html>
     return '<span class="badge badge-unmeasured">unmeasured</span>';
   }
 
+  function reportUrl(runDir) {
+    return "/api/report?run_dir=" + encodeURIComponent(runDir) + "&token=" + encodeURIComponent(token);
+  }
+
   function renderCompare(report) {
-    verdictLine.textContent = report.verdict_line || "";
+    verdictLine.innerHTML = escapeHtml(report.verdict_line || "");
+    if (report.report_dir) {
+      var aLink = document.createElement("a");
+      aLink.href = reportUrl(report.report_dir);
+      aLink.target = "_blank";
+      aLink.className = "report-btn";
+      aLink.style.marginLeft = "12px";
+      aLink.style.fontSize = "13px";
+      aLink.textContent = "View one-page report";
+      verdictLine.appendChild(aLink);
+    }
     resultsCard.style.display = "block";
     taskBody.innerHTML = "";
     traceArea.innerHTML = "";
@@ -1110,7 +1143,11 @@ PAGE_HTML = """<!DOCTYPE html>
       runs.forEach(function (r) {
         var tr = document.createElement("tr");
         var verdictHtml = r.readable ? escapeHtml(r.verdict_line || "") : '<span class="unreadable">unreadable</span>';
-        tr.innerHTML = '<td>' + escapeHtml(r.run_id) + '</td><td>' + escapeHtml(r.type || "") + '</td><td>' + verdictHtml + '</td>';
+        var reportCell = "";
+        if (r.type === "compare" && r.readable && r.dir) {
+          reportCell = '<a class="report-link" href="' + escapeHtml(reportUrl(r.dir)) + '" target="_blank" onclick="event.stopPropagation()">View report</a>';
+        }
+        tr.innerHTML = '<td>' + escapeHtml(r.run_id) + '</td><td>' + escapeHtml(r.type || "") + '</td><td>' + verdictHtml + '</td><td>' + reportCell + '</td>';
         if (r.type === "compare" && r.readable) {
           tr.onclick = function () {
             runBtn.disabled = true;

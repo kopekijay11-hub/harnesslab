@@ -56,7 +56,8 @@ def _context_summary(harness: HarnessConfig, task: Task, n_results: int) -> str:
             f"instructions={instr[:120]}")
 
 
-def _run_check(check: dict[str, Any], sandbox: Sandbox, final_answer: str) -> dict[str, Any]:
+def _run_check(check: dict[str, Any], sandbox: Sandbox, final_answer: str,
+               tool_calls: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     entry: dict[str, Any] = {"type": check["type"], "detail": "", "pass": False, "reason": ""}
     ctype = check["type"]
     try:
@@ -95,6 +96,18 @@ def _run_check(check: dict[str, Any], sandbox: Sandbox, final_answer: str) -> di
             entry["pass"] = result.ok
             entry["reason"] = result.error or ""
             entry["permission_events"] = [e.to_dict() for e in (result.permission_events or [])]
+        elif ctype == "min_tool_calls":
+            req_tool = check.get("tool")
+            req_count = check["count"]
+            calls = tool_calls or []
+            matched = sum(
+                1 for tc in calls
+                if tc.get("ok") is True and (req_tool is None or tc.get("tool") == req_tool)
+            )
+            label = req_tool or "any"
+            entry["detail"] = f"min_tool_calls({label} >= {req_count}): {matched}"
+            entry["pass"] = matched >= req_count
+            entry["reason"] = "" if entry["pass"] else f"expected >= {req_count} successful {label} call(s), got {matched}"
     except Exception as exc:  # noqa: BLE001
         entry["pass"] = False
         entry["reason"] = f"check error: {exc}"
@@ -102,8 +115,9 @@ def _run_check(check: dict[str, Any], sandbox: Sandbox, final_answer: str) -> di
 
 
 def _evaluate_checks(harness: HarnessConfig, task: Task, sandbox: Sandbox,
-                     final_answer: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    checks = [_run_check(check, sandbox, final_answer) for check in task.checks]
+                     final_answer: str,
+                     tool_calls: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
+    checks = [_run_check(check, sandbox, final_answer, tool_calls=tool_calls) for check in task.checks]
     permission_events: list[dict[str, Any]] = []
     for check in checks:
         permission_events.extend(check.pop("permission_events", []))
@@ -137,7 +151,7 @@ def _budget_stop_result(harness: HarnessConfig, task: Task, sandbox: Sandbox,
                         approval_events: list[dict[str, Any]],
                         stop_reason: str) -> LoopResult:
     checks, check_perm_events, verdict, reason = _evaluate_checks(
-        harness, task, sandbox, final_answer)
+        harness, task, sandbox, final_answer, tool_calls=tool_calls)
     permission_events = list(permission_events) + check_perm_events
     elapsed = time.monotonic() - start
     return LoopResult(
@@ -270,7 +284,7 @@ def run_loop(harness: HarnessConfig, task: Task, sandbox: Sandbox,
                 tool_results.append(f"TOOL {tool} ERROR: {result.error}")
 
         checks, check_perm_events, verdict, reason = _evaluate_checks(
-            harness, task, sandbox, final_answer)
+            harness, task, sandbox, final_answer, tool_calls=tool_calls)
         permission_events = list(permission_events) + check_perm_events
     except Exception as exc:  # noqa: BLE001
         verdict = "UNMEASURED"

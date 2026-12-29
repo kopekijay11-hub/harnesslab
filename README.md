@@ -42,6 +42,14 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   a FAIL or UNMEASURED task from a trace as a new task JSON (with provenance);
   refuses PASS tasks, overwrites, traces missing reconstruction fields, and
   non-scripted traces with no script to replay.
+- `harnesslab report <run_dir> [--bar N] [--flip-bar N]` — generates a
+  one-page Markdown (`report.md`) and HTML (`report.html`) summary for any
+  compare or study run: verdict first (`helped` / `hurt` / `no-evidence` vs
+  pre-registered bars, with least-favourable fill for missing trials), A/B
+  passed/measured/unmeasured/not-attempted counts, per-task table flagging
+  flips `>= 3`, method line, limits section, and provenance (model, digest,
+  venue, session). Also viewable in the web UI via the **View report** link
+  on past compare runs and the **View one-page report** link after a run.
 - Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` (ollama study arms; real-model runs require explicit approval).
 - Hermetic pytest suite (tmp dirs only; no network, no Ollama, no corpus).
 
@@ -299,8 +307,8 @@ appear in the A/B dropdowns without restarting the server.
   task decision (`write_approvals`), absent means deny.
 - `budgets.max_steps`: integer >= 1. `budgets.max_seconds`: number > 0.
 - `sensors`: list of checks — `output_contains`, `output_not_contains`,
-  `file_exists`, `file_contains`, `command_exit_zero`. Unsupported values fail
-  loudly.
+  `file_exists`, `file_contains`, `command_exit_zero`, `min_tool_calls`.
+  Unsupported values fail loudly.
 
 ## Honest limits (v1)
 
@@ -317,7 +325,8 @@ appear in the A/B dropdowns without restarting the server.
 - `pyproject.toml` — package metadata, `harnesslab` console script, src layout.
 - `src/harnesslab/__init__.py`, `config.py`, `sandbox.py`, `tools.py`,
   `providers.py`, `loop.py`, `runner.py`, `compare.py`, `scorecard.py`,
-  `capture.py`, `ui_server.py`, `cli.py` — the engine plus the stdlib UI server.
+  `capture.py`, `report.py`, `study.py`, `ui_server.py`, `cli.py` — the engine
+  plus the stdlib UI server.
 - `tasks/starter/*.json` — exactly 12 starter tasks.
 - `examples/bare.json`, `examples/guarded.json` — example harnesses.
 - `tests/` — hermetic pytest suite (all test files: corpus-dependency class HERMETIC).

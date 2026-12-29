@@ -15,6 +15,7 @@ from .capture import CaptureError
 from .compare import compare
 from .config import ValidationError
 from .providers import PreflightError
+from .report import ReportError, generate_report
 from .runner import run
 from .study import StudyError, run_study
 from .ui_server import make_server
@@ -47,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
         print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
         print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=sys.stderr)
+        print("       harnesslab report <run_dir> [--bar N] [--flip-bar N]", file=sys.stderr)
         print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
         return 2
     command = argv[0]
@@ -122,12 +124,14 @@ def main(argv: list[str] | None = None) -> int:
             return _ui_main(argv[1:])
         if command == "study":
             return _study_main(argv[1:])
+        if command == "report":
+            return _report_main(argv[1:])
         print(f"unknown command: {command}", file=sys.stderr)
         return 2
     except PreflightError as exc:
         print(f"preflight refused: {exc}", file=sys.stderr)
         return 2
-    except (CaptureError, StudyError, ValidationError, ValueError, OSError) as exc:
+    except (CaptureError, ReportError, StudyError, ValidationError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -172,6 +176,22 @@ def _study_main(argv: list[str]) -> int:
     )
     print(_compare_verdict_line(os.path.join(study_root, "study")))
     print(f"study complete: {study_root}")
+    return 0
+
+
+def _report_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab report")
+    parser.add_argument("run_dir")
+    parser.add_argument("--bar", type=int, default=6)
+    parser.add_argument("--flip-bar", type=int, default=3)
+    args = parser.parse_args(argv)
+
+    result = generate_report(args.run_dir, bar=args.bar, flip_bar=args.flip_bar)
+    print(result["verdict_line"])
+    print(f"report markdown: {result['md_path']}")
+    print(f"report html: {result['html_path']}")
     return 0
 
 

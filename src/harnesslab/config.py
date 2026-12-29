@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 BUILTIN_TOOLS = ("read_file", "write_file", "list_dir", "run_command", "calculator")
-SENSOR_TYPES = ("output_contains", "output_not_contains", "file_exists", "file_contains", "command_exit_zero")
+SENSOR_TYPES = ("output_contains", "output_not_contains", "file_exists", "file_contains", "command_exit_zero", "min_tool_calls")
 PROVIDERS = ("scripted", "ollama")
 
 
@@ -59,6 +59,14 @@ def _check_check(check: Any) -> dict[str, Any]:
         cmd = check.get("command")
         _require(_is_list(cmd) and cmd and all(_is_str(a) for a in cmd),
                  "command_exit_zero requires non-empty 'command' list of strings")
+    elif ctype == "min_tool_calls":
+        _reject_unknown(check, {"type", "count", "tool"}, "sensor")
+        count = check.get("count")
+        _require(isinstance(count, int) and not isinstance(count, bool) and count >= 1,
+                 "min_tool_calls requires integer 'count' >= 1")
+        if "tool" in check and check["tool"] is not None:
+            _require(_is_str(check["tool"]) and check["tool"] in BUILTIN_TOOLS,
+                     f"min_tool_calls 'tool' must be one of {BUILTIN_TOOLS}")
     return check
 
 
