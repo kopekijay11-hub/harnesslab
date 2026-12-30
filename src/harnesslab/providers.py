@@ -333,3 +333,220 @@ class OllamaProvider:
         if data.get("type") == "final":
             return ModelResponse(kind="final", text=data.get("answer", ""))
         return None
+
+
+class OpenAICompatibleProvider:
+    """OpenAI-compatible provider (any endpoint speaking the OpenAI chat
+    completions API: POST {base_url}/chat/completions, GET {base_url}/models).
+
+    Config: model_id, base_url, api_key_env. The API key is read from the
+    environment variable named by api_key_env at request time -- the key value
+    is never stored in config, traces, or provenance (only the env var NAME is
+    recorded). Tool calling is sent as OpenAI function schemas and parsed from
+    choices[0].message.tool_calls. All failures raise ProviderError; nothing is
+    guessed.
+    """
+
+    def __init__(self, model_id: str, base_url: str, api_key_env: str,
+                 timeout: float = 120.0, temperature: float | None = None,
+                 seed: int | None = None, max_retries: int = 0,
+                 retry_delay: float = 1.0, num_ctx: int | None = 8192) -> None:
+        self.model_id = model_id
+        self.base_url = base_url.rstrip("/")
+        self.api_key_env = api_key_env
+        self.timeout = timeout
+        self.temperature = temperature
+        self.seed = seed
+        self.max_retries = max_retries
+        self.retry_delay = retry_delay
+        self.num_ctx = num_ctx if num_ctx is not None else 8192
+        self._last_retries = 0
+
+    def _api_key(self) -> str | None:
+        # env NAME only; the value is never cached or logged.
+        return os.environ.get(self.api_key_env)
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        key = self._api_key()
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        return headers
+
+    def preflight(self) -> dict[str, Any]:
+        """Confirm the endpoint is reachable and the named model exists.
+
+        Returns a provenance dict (api_key_env = env NAME only, never the
+        value). Raises PreflightError on any failure. Never starts a trial.
+        """
+        prov: dict[str, Any] = {
+            "provider": "openai_compatible",
+            "endpoint_host": self.base_url,
+            "model_name": self.model_id,
+            "ollama_version": None,
+            "model_digest_actual": None,
+            "model_digest_expected": None,
+            "digest_verified": "not-declared",
+            "num_ctx": self.num_ctx,
+            "api_key_env": self.api_key_env,
+        }
+        try:
+            req = urllib.request.Request(self.base_url + "/models", method="GET",
+                                         headers=self._headers())
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 10.0)) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            raise PreflightError(
+                f"openai_compatible preflight failed: cannot reach {self.base_url}/models ({exc}). "
+                f"No trials were attempted.") from exc
+        models = body.get("data", []) if isinstance(body, dict) else []
+        found = any(isinstance(m, dict) and m.get("id") == self.model_id for m in models)
+        if not found:
+            ids = [m.get("id") for m in models if isinstance(m, dict)]
+            raise PreflightError(
+                f"openai_compatible preflight failed: model {self.model_id!r} not found at {self.base_url}. "
+                f"Available: {ids}. No trials were attempted.")
+        return prov
+
+    def health_check(self) -> bool:
+        """Lightweight health check: GET /models with a short timeout.
+
+        Returns True if the endpoint responds, False otherwise. Never raises;
+        callers treat False as unhealthy and record provider-failure UNMEASURED
+        through the existing fail-fast accounting.
+        """
+        try:
+            req = urllib.request.Request(self.base_url + "/models", method="GET",
+                                         headers=self._headers())
+            with urllib.request.urlopen(req, timeout=min(self.timeout, 5.0)) as resp:
+                resp.read()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def next(self, context: str, temperature: float | None = None,
+             seed: int | None = None) -> ModelResponse:
+        messages = [
+            {"role": "system", "content": "You are an agent. Use tools when helpful, then give a final answer."},
+            {"role": "user", "content": context},
+        ]
+        tools = self._tool_schemas()
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "messages": messages,
+            "tools": tools,
+            "stream": False,
+        }
+        options: dict[str, Any] = {}
+        temp = temperature if temperature is not None else self.temperature
+        if temp is not None:
+            options["temperature"] = temp
+        if seed is not None or self.seed is not None:
+            options["seed"] = seed if seed is not None else self.seed
+        if self.num_ctx is not None:
+            options["num_ctx"] = self.num_ctx
+        if options:
+            payload["options"] = options
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            self.base_url + "/chat/completions",
+            data=data,
+            headers=self._headers(),
+            method="POST",
+        )
+        self._last_retries = 0
+        attempt = 0
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = resp.read().decode("utf-8")
+                break
+            except (urllib.error.URLError, OSError) as exc:
+                attempt += 1
+                if attempt > self.max_retries:
+                    raise ProviderError(f"openai_compatible request failed: {exc}") from exc
+                self._last_retries = attempt
+                time.sleep(self.retry_delay)
+
+        try:
+            reply = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise ProviderError(f"openai_compatible reply not valid JSON: {exc}") from exc
+
+        choices = reply.get("choices") if isinstance(reply, dict) else None
+        message = choices[0].get("message") if isinstance(choices, list) and choices else None
+        tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+        if tool_calls:
+            first = tool_calls[0]
+            func = first.get("function") if isinstance(first, dict) else None
+            if isinstance(func, dict):
+                args_raw = func.get("arguments")
+                args: dict[str, Any]
+                if isinstance(args_raw, str):
+                    try:
+                        args = json.loads(args_raw)
+                    except json.JSONDecodeError as exc:
+                        raise ProviderError(f"openai_compatible tool arguments not JSON: {exc}") from exc
+                elif isinstance(args_raw, dict):
+                    args = args_raw
+                else:
+                    args = {}
+                return ModelResponse(kind="tool_call", tool=func.get("name"), args=args)
+
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str) and content.strip():
+            return ModelResponse(kind="final", text=content.strip())
+
+        raise ProviderError("openai_compatible reply contained neither tool calls nor text")
+
+    @staticmethod
+    def _tool_schemas() -> list[dict[str, Any]]:
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "description": "Read a file inside the sandbox.",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                                   "required": ["path"], "additionalProperties": False},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "write_file",
+                    "description": "Write a file inside the sandbox (approval may be required).",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"},
+                                   "content": {"type": "string"}}, "required": ["path", "content"],
+                                   "additionalProperties": False},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_dir",
+                    "description": "List a directory inside the sandbox.",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                                   "required": ["path"], "additionalProperties": False},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "run_command",
+                    "description": "Run an allowlisted command in the sandbox.",
+                    "parameters": {"type": "object", "properties": {"argv": {"type": "array",
+                                   "items": {"type": "string"}}}, "required": ["argv"],
+                                   "additionalProperties": False},
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "calculator",
+                    "description": "Evaluate a arithmetic expression.",
+                    "parameters": {"type": "object", "properties": {"expression": {"type": "string"}},
+                                   "required": ["expression"], "additionalProperties": False},
+                },
+            },
+        ]

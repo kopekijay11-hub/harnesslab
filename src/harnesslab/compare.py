@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .config import load_harness, load_task_set
-from .providers import OllamaProvider, PreflightError
+from .providers import OllamaProvider, OpenAICompatibleProvider, PreflightError
 from .runner import RESULTS_DIR, _now_stamp, run_task
 
 
@@ -118,6 +118,13 @@ def _make_provider(harness, temperature: float | None, timeout: float | None = N
                               expected_digest=getattr(harness.model, "expected_digest", None),
                               timeout=timeout if timeout is not None else (harness.model.timeout or 120.0),
                               num_ctx=num_ctx if num_ctx is not None else getattr(harness.model, "num_ctx", None))
+    if harness.model.provider == "openai_compatible":
+        return OpenAICompatibleProvider(harness.model.model_id,
+                                        base_url=getattr(harness.model, "base_url", None),
+                                        api_key_env=getattr(harness.model, "api_key_env", None),
+                                        temperature=temperature,
+                                        timeout=timeout if timeout is not None else (harness.model.timeout or 120.0),
+                                        num_ctx=num_ctx if num_ctx is not None else getattr(harness.model, "num_ctx", None))
     return None
 
 
@@ -136,6 +143,10 @@ def _provenance_for(harness, provider, venue: str, session_id: str) -> dict[str,
     }
     if provider is not None and hasattr(provider, "host"):
         prov["endpoint_host"] = provider.host
+    if provider is not None and hasattr(provider, "base_url"):
+        prov["endpoint_host"] = provider.base_url
+    if provider is not None and hasattr(provider, "api_key_env"):
+        prov["api_key_env"] = provider.api_key_env  # env NAME only, never the value
     # default digest_verified logic
     if prov["model_digest_expected"] is None:
         prov["digest_verified"] = "not-declared"

@@ -201,6 +201,8 @@ class HarnessLabUI:
             "version": h.version,
             "provider": h.model.provider,
             "model_id": h.model.model_id,
+            "base_url": h.model.base_url or "",
+            "api_key_env": h.model.api_key_env or "",
             "instructions": h.instructions,
             "tools_allowed": list(h.tools_allowed),
             "allow_write": h.permissions.allow_write,
@@ -216,9 +218,24 @@ class HarnessLabUI:
             raise UiError(400, "harness name is required")
         name = str(name).strip()
         provider = str(body.get("provider", "scripted"))
+        if provider not in ("scripted", "openai_compatible", "ollama"):
+            raise UiError(400, "unknown provider: %r" % provider)
         if provider == "ollama":
             raise UiError(400, "the builder cannot create an ollama harness: provider is read-only in v1")
         model_id = str(body.get("model_id", "scripted-local"))
+        if not model_id.strip():
+            raise UiError(400, "model id is required")
+        model_id = model_id.strip()
+        model = {"provider": provider, "model_id": model_id}
+        if provider == "openai_compatible":
+            base_url = str(body.get("base_url", "")).strip()
+            api_key_env = str(body.get("api_key_env", "")).strip()
+            if not base_url:
+                raise UiError(400, "base_url is required for the OpenAI-compatible provider")
+            if not api_key_env:
+                raise UiError(400, "api_key_env (API key env var name) is required for the OpenAI-compatible provider")
+            model["base_url"] = base_url
+            model["api_key_env"] = api_key_env
         try:
             max_steps = int(body.get("max_steps", 25))
             max_seconds = float(body.get("max_seconds", 120))
@@ -235,7 +252,7 @@ class HarnessLabUI:
         harness = {
             "name": name,
             "version": str(body.get("version", "1.0.0")).strip(),
-            "model": {"provider": provider, "model_id": model_id},
+            "model": model,
             "instructions": body.get("instructions", ""),
             "tools_allowed": list(body.get("tools_allowed", [])),
             "permissions": {
@@ -724,13 +741,36 @@ PAGE_HTML = """<!DOCTYPE html>
 
   <div class="card">
     <h2>Variant builder</h2>
-    <p class="muted">Load an example harness, edit it, and save as a new file in <code>examples/</code>. Provider and model are read-only in v1; the builder cannot create an ollama harness.</p>
+    <p class="muted">Load an example harness, edit it, and save as a new file in <code>examples/</code>. Pick the provider in plain English; the model and base_url/api_key_env fields apply to API providers.</p>
     <div class="controls">
-      <div style="flex:1; min-width:200px;">
+      <div style="flex:1; min-width:220px;">
         <label>Base harness</label>
         <select id="builderHarness"></select>
       </div>
       <button class="run" id="builderLoadBtn">Load</button>
+    </div>
+    <div style="margin-top:8px;">
+      <label>Provider</label>
+      <select id="bvProvider">
+        <option value="scripted">Scripted &mdash; local deterministic fake model (no API key)</option>
+        <option value="openai_compatible">OpenAI-compatible &mdash; API (base_url + api_key_env)</option>
+        <option value="ollama">Ollama &mdash; local model (real-model run; needs --allow-ollama)</option>
+      </select>
+    </div>
+    <div style="margin-top:8px;">
+      <label>Model id</label>
+      <input id="bvModelId" type="text" placeholder="e.g. scripted-local or gpt-4o-mini">
+    </div>
+    <div id="bvApiFields" style="margin-top:8px; display:none;">
+      <div style="margin-top:4px;">
+        <label>Base URL</label>
+        <input id="bvBaseUrl" type="text" placeholder="api.openai.com/v1 (no scheme)">
+      </div>
+      <div style="margin-top:4px;">
+        <label>API key env var (name only)</label>
+        <input id="bvApiKeyEnv" type="text" placeholder="e.g. OPENAI_API_KEY">
+        <span class="muted" style="margin-left:8px;">the key value is read from the environment at run time, never saved</span>
+      </div>
     </div>
     <div style="margin-top:12px;">
       <label>Name</label>
@@ -746,7 +786,6 @@ PAGE_HTML = """<!DOCTYPE html>
     </div>
     <div style="margin-top:8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
       <label style="margin:0;"><input type="checkbox" id="bvApproval"> Approval before write</label>
-      <span class="muted" style="margin-left:10px;">&middot; provider/model read-only (scripted)</span>
     </div>
     <div style="margin-top:8px;">
       <label>Tools allowed</label>
@@ -867,6 +906,11 @@ PAGE_HTML = """<!DOCTYPE html>
   var bvVersion = $("bvVersion");
   var bvInstructions = $("bvInstructions");
   var bvApproval = $("bvApproval");
+  var bvProvider = $("bvProvider");
+  var bvModelId = $("bvModelId");
+  var bvBaseUrl = $("bvBaseUrl");
+  var bvApiKeyEnv = $("bvApiKeyEnv");
+  var bvApiFields = $("bvApiFields");
   var bvTools = $("bvTools");
   var bvMaxSteps = $("bvMaxSteps");
   var bvMaxSeconds = $("bvMaxSeconds");
@@ -980,6 +1024,12 @@ PAGE_HTML = """<!DOCTYPE html>
     renderSensors();
   });
 
+  function toggleApiFields() {
+    var show = bvProvider.value === "openai_compatible";
+    bvApiFields.style.display = show ? "" : "none";
+  }
+  bvProvider.addEventListener("change", toggleApiFields);
+
   function loadBuilderHarness() {
     var path = builderHarness.value;
     if (!path) { bvSetError("Choose a base harness."); return; }
@@ -989,6 +1039,11 @@ PAGE_HTML = """<!DOCTYPE html>
       bvVersion.value = h.version || "";
       bvInstructions.value = h.instructions || "";
       bvApproval.checked = !!h.approval_before_write;
+      bvProvider.value = h.provider || "scripted";
+      bvModelId.value = h.model_id || "";
+      bvBaseUrl.value = h.base_url || "";
+      bvApiKeyEnv.value = h.api_key_env || "";
+      toggleApiFields();
       bvMaxSteps.value = h.max_steps != null ? h.max_steps : 25;
       bvMaxSeconds.value = h.max_seconds != null ? h.max_seconds : 120;
       var allowed = new Set(h.tools_allowed || []);
@@ -1026,8 +1081,10 @@ PAGE_HTML = """<!DOCTYPE html>
       max_steps: parseInt(bvMaxSteps.value, 10) || 25,
       max_seconds: parseFloat(bvMaxSeconds.value) || 120,
       sensors: sensors,
-      provider: "scripted",
-      model_id: "scripted-local",
+      provider: bvProvider.value,
+      model_id: bvModelId.value || "scripted-local",
+      base_url: bvBaseUrl.value || "",
+      api_key_env: bvApiKeyEnv.value || "",
     };
   }
 

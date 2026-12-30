@@ -13,7 +13,7 @@ from typing import Any
 
 BUILTIN_TOOLS = ("read_file", "write_file", "list_dir", "run_command", "calculator")
 SENSOR_TYPES = ("output_contains", "output_not_contains", "file_exists", "file_contains", "command_exit_zero", "min_tool_calls")
-PROVIDERS = ("scripted", "ollama")
+PROVIDERS = ("scripted", "ollama", "openai_compatible")
 
 
 class ValidationError(Exception):
@@ -77,6 +77,8 @@ class ModelConfig:
     expected_digest: str | None = None
     timeout: float | None = None
     num_ctx: int | None = None
+    base_url: str | None = None
+    api_key_env: str | None = None
 
 
 @dataclass
@@ -130,6 +132,7 @@ def load_harness(path: str) -> HarnessConfig:
 SCHEMA_EXAMPLES: dict[str, str] = {
     "harness": '{"name": "arm-a", "version": "1.0.0", "model": {"provider": "ollama", "model_id": "qwen3:14b"}, "instructions": "You are a helpful assistant."}',
     "harness.model": '{"provider": "ollama", "model_id": "qwen3:14b", "expected_digest": null, "num_ctx": 8192, "timeout": 180}',
+    "harness.model.openai_compatible": '{"provider": "openai_compatible", "model_id": "gpt-4o-mini", "base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"}',
     "harness.permissions": '{"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": true}',
     "harness.budgets": '{"max_steps": 5, "max_seconds": 180}',
     "sensor": '{"type": "output_contains", "text": "done"}',
@@ -158,7 +161,7 @@ def parse_harness(data: Any) -> HarnessConfig:
 
     model_data = data.get("model")
     _require(_is_dict(model_data), "harness 'model' must be an object")
-    _reject_unknown(model_data, {"provider","model_id","expected_digest","digest","timeout","num_ctx"}, "harness.model")
+    _reject_unknown(model_data, {"provider","model_id","expected_digest","digest","timeout","num_ctx","base_url","api_key_env"}, "harness.model")
     provider = model_data.get("provider")
     _require(provider in PROVIDERS, f"unsupported model provider {provider!r}; supported: {PROVIDERS}")
     model_id = model_data.get("model_id")
@@ -168,6 +171,24 @@ def parse_harness(data: Any) -> HarnessConfig:
         _require(_is_str(expected_digest) and expected_digest.strip(),
                  "harness 'model.expected_digest' must be a non-empty string when provided")
         expected_digest = expected_digest.strip()
+
+    base_url = model_data.get("base_url")
+    if base_url is not None:
+        _require(_is_str(base_url) and base_url.strip(),
+                 "harness 'model.base_url' must be a non-empty string when provided")
+        base_url = base_url.strip()
+
+    api_key_env = model_data.get("api_key_env")
+    if api_key_env is not None:
+        _require(_is_str(api_key_env) and api_key_env.strip(),
+                 "harness 'model.api_key_env' must be a non-empty environment-variable name when provided")
+        api_key_env = api_key_env.strip()
+
+    if provider == "openai_compatible":
+        _require(_is_str(base_url) and base_url.strip(),
+                 "harness 'model.base_url' is required for the openai_compatible provider")
+        _require(_is_str(api_key_env) and api_key_env.strip(),
+                 "harness 'model.api_key_env' is required for the openai_compatible provider (env var NAME only, never the value)")
 
     timeout = model_data.get("timeout")
     if timeout is not None:
@@ -223,7 +244,8 @@ def parse_harness(data: Any) -> HarnessConfig:
         name=name.strip(),
         version=version.strip(),
         model=ModelConfig(provider=provider, model_id=model_id.strip(),
-                          expected_digest=expected_digest, timeout=timeout, num_ctx=num_ctx),
+                          expected_digest=expected_digest, timeout=timeout, num_ctx=num_ctx,
+                          base_url=base_url, api_key_env=api_key_env),
         instructions=instructions,
         tools_allowed=tools_allowed,
         permissions=permissions,

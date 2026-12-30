@@ -27,10 +27,13 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   fail-closed wrapper whose open()/os.open() reject anything outside the sandbox
   root (plus the Python install needed for imports), and allowlisted commands
   reject absolute/escape path args), calculator (safe AST evaluation, never eval()).
-- Agent loop with two providers: `scripted` (deterministic fake model driven by
-  a per-task script — what tests and acceptance use) and `ollama` (HTTP to
+- Agent loop with three providers: `scripted` (deterministic fake model driven by
+  a per-task script — what tests and acceptance use), `ollama` (HTTP to
   localhost Ollama, opt-in for real-model runs; unit-tested with fakes, and
-  gated behind `--allow-ollama` in the web UI).
+  gated behind `--allow-ollama` in the web UI), and `openai_compatible` (any
+  OpenAI-compatible chat-completions endpoint: `base_url`, `model`, and
+  `api_key_env` — the API key is read from the named environment variable at
+  run time and its value is never stored in config, traces, or provenance).
 - Approval gate: `approval_before_write: true` requires an explicit approval
   decision recorded in the trace; in scripted runs the task carries the
   decision (`write_approvals`), absent means deny.
@@ -60,8 +63,8 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   flips `>= 3`, method line, limits section, and provenance (model, digest,
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
-- Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
-- Hermetic pytest suite (173 tests; tmp dirs only; no network, no Ollama, no corpus).
+- Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), `examples/openai-compatible.json` (OpenAI-compatible API provider), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
+- Hermetic pytest suite (181 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
@@ -90,7 +93,7 @@ After building with `python -m build` (or downloading a release wheel):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install dist/harnesslab_workbench-0.2.1-py3-none-any.whl
+.venv/bin/pip install dist/harnesslab_workbench-0.3.0-py3-none-any.whl
 .venv/bin/harnesslab --help
 ```
 
@@ -147,7 +150,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 173 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 181 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -407,7 +410,9 @@ appear in the A/B dropdowns without restarting the server.
 ```
 
 - `name`, `version`: strings.
-- `model.provider`: `scripted` or `ollama` (v1); `model.model_id`: string.
+- `model.provider`: `scripted`, `ollama`, or `openai_compatible` (v1); `model.model_id`: string.
+- `model.base_url`: required for `openai_compatible`; the base URL of the OpenAI-compatible chat-completions endpoint (e.g. `https://api.openai.com/v1`).
+- `model.api_key_env`: required for `openai_compatible`; the NAME of the environment variable holding the API key (e.g. `OPENAI_API_KEY`). The key value is read from the environment at run time and is never written to config, traces, or provenance — only the env var name is recorded.
 - `instructions`: system-prompt text fed to the model.
 - `tools_allowed`: subset of `read_file`, `write_file`, `list_dir`, `run_command`, `calculator`.
 - `permissions.sandbox_only`: `true` (only supported value in v1).
@@ -419,6 +424,38 @@ appear in the A/B dropdowns without restarting the server.
 - `sensors`: list of checks — `output_contains`, `output_not_contains`,
   `file_exists`, `file_contains`, `command_exit_zero`, `min_tool_calls`.
   Unsupported values fail loudly.
+
+### OpenAI-compatible provider
+
+An `openai_compatible` harness talks to any OpenAI-compatible chat-completions
+endpoint (`POST {base_url}/chat/completions`, `GET {base_url}/models`). The
+model drives the same built-in tools via OpenAI function schemas; tool calls are
+parsed from `choices[0].message.tool_calls`.
+
+Example harness (`examples/openai-compatible.json`):
+
+```json
+{
+  "name": "openai-compatible",
+  "version": "1.0.0",
+  "model": {
+    "provider": "openai_compatible",
+    "model_id": "gpt-4o-mini",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY"
+  },
+  "instructions": "Answer the task using the available tools.",
+  "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
+  "permissions": {"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": false},
+  "budgets": {"max_steps": 5, "max_seconds": 120},
+  "sensors": []
+}
+```
+
+- `base_url` and `model_id` are required.
+- `api_key_env` is the NAME of the environment variable holding the API key. The key value is read from `os.environ` at request time (sent as `Authorization: Bearer <key>`) and never appears in config, traces, or provenance — only `api_key_env` is recorded.
+- Preflight: before trial 1, `GET {base_url}/models` confirms the endpoint is reachable and the named model exists; failure is a plain refusal with zero trials attempted.
+- Tool calling is supported; the provider sends the five built-in tool schemas and parses tool calls from the reply, falling back to a plain text final answer.
 
 ## Honest limits (v1)
 
@@ -450,7 +487,7 @@ We run structured A/B harness evaluations using your real tasks (imported via CS
   `capture.py`, `importer.py`, `report.py`, `study.py`, `ui_server.py`,
   `cli.py` — the engine plus the stdlib UI server.
 - `tasks/starter/*.json` — exactly 12 starter tasks.
-- `examples/bare.json`, `examples/guarded.json` — example scripted harnesses;
+- `examples/bare.json`, `examples/guarded.json`, `examples/openai-compatible.json` — example harnesses (scripted and OpenAI-compatible);
   `examples/customer-tasks-sample.csv` — sample import file;
   `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
 - `tests/` — hermetic pytest suite (173 tests; corpus-dependency class HERMETIC).

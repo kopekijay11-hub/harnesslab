@@ -10,7 +10,7 @@ from typing import Any
 
 from .config import HarnessConfig, Task, load_harness, load_task_set
 from .loop import LoopResult, run_loop
-from .providers import OllamaProvider
+from .providers import OllamaProvider, OpenAICompatibleProvider
 from .sandbox import Sandbox
 from .tools import write_file
 
@@ -173,6 +173,12 @@ def run(harness_path: str, taskset_dir: str, *, venue: str = "local",
         provider = OllamaProvider(harness.model.model_id,
                                   expected_digest=getattr(harness.model, "expected_digest", None),
                                   timeout=harness.model.timeout or 120.0)
+        provenance.update(provider.preflight())
+    elif harness.model.provider == "openai_compatible":
+        provider = OpenAICompatibleProvider(harness.model.model_id,
+                                            base_url=getattr(harness.model, "base_url", None),
+                                            api_key_env=getattr(harness.model, "api_key_env", None),
+                                            timeout=harness.model.timeout or 120.0)
         provenance.update(provider.preflight())
 
     stamp = _now_stamp()

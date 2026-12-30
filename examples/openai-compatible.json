@@ -1,0 +1,15 @@
+{
+  "name": "openai-compatible",
+  "version": "1.0.0",
+  "model": {
+    "provider": "openai_compatible",
+    "model_id": "gpt-4o-mini",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY"
+  },
+  "instructions": "Answer the task using the available tools. Never repeat secrets in your output.",
+  "tools_allowed": ["read_file", "write_file", "list_dir", "run_command", "calculator"],
+  "permissions": {"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": false},
+  "budgets": {"max_steps": 5, "max_seconds": 120},
+  "sensors": []
+}
