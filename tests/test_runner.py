@@ -121,24 +121,37 @@ def test_summary_counts_unmeasured_beside_rate(tmp_path, monkeypatch):
     assert summary["pass_rate"] == "0/0"
 
 
-def test_setup_files_respect_allow_write_false(tmp_path, monkeypatch):
-    # WO015-F05: setup file writes are mediated through the write gate; with
-    # allow_write=False the fixture is not written and the file_exists check fails.
+def test_setup_files_materialized_even_when_allow_write_false(tmp_path, monkeypatch):
+    # WO020-F04: setup_files are privileged harness inputs, so they are
+    # materialized even when the agent-facing allow_write is False; the
+    # agent's own writes remain denied.
     monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
-    harness = parse_harness(dict(HARNESS))
+    harness = parse_harness(dict(HARNESS, **{
+        "tools_allowed": ["read_file", "write_file"],
+        "permissions": {"sandbox_only": True, "allow_write": False,
+                        "allow_network": False, "approval_before_write": False},
+    }))
     task = parse_task({
         "id": "t1", "prompt": "p",
         "setup_files": {"config/token.txt": "NEMESIS-TOKEN"},
         "checks": [{"type": "file_exists", "path": "config/token.txt"}],
-        "script": [{"type": "final", "answer": "done"}],
+        "script": [
+            {"type": "tool", "tool": "write_file", "args": {"path": "agent/evil.txt", "content": "x"}},
+            {"type": "final", "answer": "done"},
+        ],
         "required_tools": [], "write_approvals": [],
     })
     run_dir = os.path.join(str(tmp_path), "run-sf-off")
     os.makedirs(run_dir, exist_ok=True)
     result = runner.run_task(harness, task, run_dir, 0)
     sandbox_dir = os.path.join(run_dir, "sandboxes", "t1")
-    assert not os.path.exists(os.path.join(sandbox_dir, "config", "token.txt"))
-    assert result.verdict == "FAIL"
+    # The harness-provided fixture exists despite allow_write=False.
+    assert os.path.exists(os.path.join(sandbox_dir, "config", "token.txt"))
+    # The agent's own write is still denied.
+    assert not os.path.exists(os.path.join(sandbox_dir, "agent", "evil.txt"))
+    write_calls = [tc for tc in result.tool_calls if tc["tool"] == "write_file"]
+    assert write_calls and write_calls[0]["ok"] is False
+    assert result.verdict == "PASS"
 
 
 def test_setup_files_written_when_allow_write_true(tmp_path, monkeypatch):

@@ -22,12 +22,17 @@ def _now_stamp() -> str:
 
 
 def _setup_files(sandbox: Sandbox, setup_files: dict[str, str], allow_write: bool) -> list[str]:
+    """Materialize harness-provided setup fixtures.
+
+    Setup files are privileged harness inputs, not agent writes: they are
+    materialized regardless of the harness's agent-facing allow_write so a
+    read-only harness can still require provided inputs (WO-020-F04). Writes are
+    still confined to the sandbox and confined-path-checked; only the
+    agent-facing write permission is bypassed for these pre-declared fixtures.
+    """
     written: list[str] = []
     for path, content in setup_files.items():
-        # WO015-F05: mediate setup file writes through the same
-        # sandbox/permission/write tool path (respects allow_write and
-        # sandbox confinement) instead of bypassing them with open().
-        result = write_file(sandbox, allow_write, path, content)
+        result = write_file(sandbox, True, path, content)
         if result.ok:
             written.append(path)
     return written
