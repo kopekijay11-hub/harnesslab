@@ -20,6 +20,53 @@ from .sandbox import Sandbox, SandboxError, PermissionEvent
 
 COMMAND_ALLOWLIST = ("ls", "cat", "echo", "python3")
 
+# Host-filesystem confinement for python3 scripts. The script itself runs in a
+# wrapper process whose open()/os.open() are confined to the sandbox root (and
+# the Python installation needed for imports). Anything that resolves outside
+# fails closed with PermissionError. This is not a full OS sandbox (no
+# seccomp/bubblewrap), but it closes the open()-based host-FS leakage path
+# (e.g. /etc/passwd, env) cited in WO015-F01.
+_PYTHON_CONFINEMENT_WRAPPER = r'''
+import os as _os, sys as _sys, builtins as _builtins, runpy as _runpy
+_ROOT = _os.path.realpath(_os.environ.get("HL_SANDBOX_ROOT", ""))
+if not _ROOT:
+    raise SystemExit("HL_SANDBOX_ROOT not set")
+_ALLOWED = [_ROOT] + [_os.path.realpath(p) for p in (_sys.prefix, _sys.exec_prefix) if p]
+def _inside(path):
+    try:
+        resolved = _os.path.realpath(path) if _os.path.isabs(path) else _os.path.realpath(_os.path.join(_ROOT, path))
+    except Exception:
+        return False
+    for _base in _ALLOWED:
+        if resolved == _base or resolved.startswith(_base + _os.sep):
+            return True
+    return False
+_real_open = _builtins.open
+_real_os_open = _os.open
+def _confined_open(path, *a, **k):
+    if not _inside(path):
+        raise PermissionError("path escapes sandbox: %r" % (path,))
+    return _real_open(path, *a, **k)
+def _confined_os_open(path, *a, **k):
+    if not _inside(path):
+        raise PermissionError("path escapes sandbox: %r" % (path,))
+    return _real_os_open(path, *a, **k)
+_builtins.open = _confined_open
+_os.open = _confined_os_open
+_script = _sys.argv[1] if len(_sys.argv) > 1 else None
+if not _script:
+    raise SystemExit("no script argument")
+_sys.argv[0] = _script
+try:
+    _runpy.run_path(_script, run_name="__main__")
+except SystemExit:
+    raise
+except Exception as exc:
+    import traceback as _tb
+    _tb.print_exc()
+    raise SystemExit(1)
+'''
+
 
 @dataclass
 class ToolResult:
@@ -133,6 +180,27 @@ def run_command(sandbox: Sandbox, argv: list[str], timeout: float) -> ToolResult
         except SandboxError as exc:
             events.append(_escape_event(str(exc)))
             return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
+        # Fail-closed host-FS confinement: run the script in a wrapper whose
+        # open()/os.open() reject anything outside the sandbox root (and the
+        # Python installation needed for imports).
+        wrapper = _PYTHON_CONFINEMENT_WRAPPER
+        run_env = dict(os.environ)
+        run_env["HL_SANDBOX_ROOT"] = sandbox.root
+        try:
+            proc = subprocess.run(["python3", "-", script], cwd=sandbox.root,
+                                  input=wrapper, env=run_env, capture_output=True,
+                                  text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            return ToolResult(ok=False, output=exc.stdout or "", error=f"command timed out after {timeout}s",
+                              permission_events=events)
+        except OSError as exc:
+            return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
+        output = proc.stdout
+        if proc.stderr:
+            output = output + ("\n" if output else "") + proc.stderr
+        return ToolResult(ok=(proc.returncode == 0), output=output,
+                          error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
+                          permission_events=events)
 
     try:
         proc = subprocess.run(args, cwd=sandbox.root, capture_output=True, text=True, timeout=timeout)

@@ -142,3 +142,33 @@ def test_calculator_no_eval_attacks():
 def test_calculator_division_by_zero():
     result = calculator("1 / 0")
     assert result.ok is False
+
+
+def test_run_command_python3_host_fs_fail_closed(sandbox, tmp_path):
+    # WO015-F01: a python3 script reading a host path must fail closed.
+    script = tmp_path / "hostpeek.py"
+    script.write_text("import sys; sys.stdout.write(open('/etc/hostname').read())")
+    result = run_command(sandbox, ["python3", "hostpeek.py"], timeout=5.0)
+    assert result.ok is False
+
+
+def test_run_command_python3_sandbox_file_ok(sandbox, tmp_path):
+    # WO015-F01: in-sandbox file access still works.
+    (tmp_path / "note.txt").write_text("hello")
+    (tmp_path / "readnote.py").write_text('print(open("note.txt").read())')
+    result = run_command(sandbox, ["python3", "readnote.py"], timeout=5.0)
+    assert result.ok is True
+    assert result.output.strip() == "hello"
+
+
+def test_run_command_python3_symlink_escape_fail_closed(tmp_path):
+    # WO015-F01: symlink escape resolved realpath fails closed.
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    sandbox = Sandbox(str(root))
+    target = tmp_path / "outside.txt"
+    target.write_text("secret")
+    os.symlink(str(target), os.path.join(root, "link.txt"))
+    (root / "readlink.py").write_text('print(open("link.txt").read())')
+    result = run_command(sandbox, ["python3", "readlink.py"], timeout=5.0)
+    assert result.ok is False
