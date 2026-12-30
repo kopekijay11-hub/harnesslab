@@ -120,6 +120,7 @@ class Task:
     script: list[dict[str, Any]]
     required_tools: list[str]
     write_approvals: list[bool]
+    consequence_weight: float = 1.0
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -136,7 +137,7 @@ SCHEMA_EXAMPLES: dict[str, str] = {
     "harness.permissions": '{"sandbox_only": true, "allow_write": true, "allow_network": false, "approval_before_write": true}',
     "harness.budgets": '{"max_steps": 5, "max_seconds": 180}',
     "sensor": '{"type": "output_contains", "text": "done"}',
-    "task": '{"id": "t01", "prompt": "Read file.", "checks": [{"type": "output_contains", "text": "ok"}]}',
+    "task": '{"id": "t01", "prompt": "Read file.", "checks": [{"type": "output_contains", "text": "ok"}], "consequence_weight": 1.0}',
 }
 
 
@@ -263,7 +264,7 @@ def load_task(path: str) -> Task:
 
 def parse_task(data: Any) -> Task:
     _require(_is_dict(data), f"task must be a JSON object, got {data!r}")
-    _reject_unknown(data, {"id","prompt","setup_files","checks","script","required_tools","write_approvals","provenance"}, "task")
+    _reject_unknown(data, {"id","prompt","setup_files","checks","script","required_tools","write_approvals","consequence_weight","provenance"}, "task")
 
     tid = data.get("id")
     _require(_is_str(tid) and tid.strip(), "task 'id' must be a non-empty string")
@@ -307,6 +308,15 @@ def parse_task(data: Any) -> Task:
         _require(isinstance(decision, bool),
                  f"write_approvals[{i}] must be a boolean, got {decision!r}")
 
+    consequence_weight = data.get("consequence_weight", 1.0)
+    if consequence_weight is None:
+        consequence_weight = 1.0
+    _require(isinstance(consequence_weight, (int, float)) and not isinstance(consequence_weight, bool),
+             f"task 'consequence_weight' must be a positive number, got {consequence_weight!r}")
+    consequence_weight = float(consequence_weight)
+    _require(consequence_weight > 0,
+             f"task 'consequence_weight' must be > 0, got {consequence_weight}")
+
     return Task(
         id=tid.strip(),
         prompt=prompt,
@@ -315,6 +325,7 @@ def parse_task(data: Any) -> Task:
         script=script,
         required_tools=required_tools,
         write_approvals=list(write_approvals),
+        consequence_weight=consequence_weight,
         raw=data,
     )
 

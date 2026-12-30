@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "harnesslab-workbench"
-version = "0.3.0"
+version = "0.3.1"
 description = "Local workbench for harness engineering: define a harness, run tasks through it, compare versions."
 readme = "README.md"
 license = "MIT"

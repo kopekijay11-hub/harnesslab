@@ -2,6 +2,32 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
+## [0.3.1] - 2026-12-30 (WO-018)
+
+### Added
+- **Consequence-weighted task schema**: tasks carry an optional `consequence_weight`
+  (default `1.0`, must be > 0), validated in `config.py` and exposed through
+  `harnesslab import-tasks` (CSV/JSON/Markdown) and the UI import preview.
+- **Preregistered proportional trial allocation**: each task gets
+  `max(1, round(base_trials * consequence_weight))` trials per arm, recorded in
+  the comparison report (`consequence.task_trials`, `consequence.task_weights`,
+  `consequence.allocation_rule`). Uniform when all weights are `1.0`.
+- **Weighted verdict beside unweighted**: `comparison.json` verdict line and
+  `consequence.weighted` report each arm's weighted pass rate
+  (`sum(weight * pass_rate) / sum(weight)`) beside the unweighted rate, plus
+  the weighted delta. One-page Markdown/HTML reports render a Consequence
+  section with allocation rule, weighted pass rates, deltas, and verdict.
+- **Calibration weighted FPR**: A/A calibration (`harnesslab calibrate`) now
+  reports a `weighted` section (weighted average per-task delta rate vs the
+  bar-as-rate, with weighted false-positive rate and task weights) beside the
+  aggregate and per-task-flip FPR.
+- **Docs**: DEV critique credited in this release notes (consequence weighting
+  design reviewed per DEV feedback).
+
+### Changed
+- Bumped package version to `0.3.1`.
+- Test suite: 191 -> 201 tests (+10 WO-018 guard tests).
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

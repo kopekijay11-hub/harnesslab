@@ -68,9 +68,17 @@ def _extract_task_pairs(comp: dict[str, Any], source_label: str) -> list[dict[st
                 for j in range(n)
             ]
 
+        try:
+            weight = float(t.get("consequence_weight", 1.0))
+        except (TypeError, ValueError):
+            weight = 1.0
+        if weight <= 0:
+            weight = 1.0
+
         extracted.append({
             "source": source_label,
             "task_id": tid,
+            "weight": weight,
             "pairs": pairs,
         })
     return extracted
@@ -169,16 +177,38 @@ def calibrate_from_runs(
     obs_max_task_delta = max((abs(d) for d in obs_task_deltas), default=0)
     obs_flips_ge_bar = sum(1 for d in obs_task_deltas if abs(d) >= flip_bar)
 
+    # Consequence-weighted aggregate: weighted average of per-task deltas in
+    # rate units (pass-rate difference), beside the unweighted count delta.
+    task_weights = [t["weight"] for t in all_tasks]
+    weight_total = sum(task_weights)
+    obs_task_delta_rates = []
+    for t in all_tasks:
+        pairs = t["pairs"]
+        n = len(pairs)
+        if n == 0:
+            obs_task_delta_rates.append(0.0)
+            continue
+        a_ok = sum(1 for a, _ in pairs if a)
+        b_ok = sum(1 for _, b in pairs if b)
+        obs_task_delta_rates.append((b_ok - a_ok) / n)
+    obs_weighted_delta_rate = (
+        sum(w * d for w, d in zip(task_weights, obs_task_delta_rates)) / weight_total
+    ) if weight_total > 0 else 0.0
+
     rng = random.Random(seed)
     null_deltas: list[int] = []
     null_abs_deltas: list[int] = []
     null_max_task_deltas: list[int] = []
+    null_weighted_deltas: list[float] = []
 
     for _ in range(iterations):
         iter_delta = 0
         iter_max_task = 0
+        iter_weighted = 0.0
         for t in all_tasks:
             pairs = t["pairs"]
+            w = t["weight"]
+            n = len(pairs)
             if not pairs:
                 continue
             task_delta = 0
@@ -198,13 +228,16 @@ def calibrate_from_runs(
                 pseudo_b = sum(1 for val in rng.choices(pool, k=k) if val)
                 task_delta = pseudo_b - pseudo_a
 
+            task_delta_rate = task_delta / n
             iter_delta += task_delta
+            iter_weighted += w * task_delta_rate
             if abs(task_delta) > iter_max_task:
                 iter_max_task = abs(task_delta)
 
         null_deltas.append(iter_delta)
         null_abs_deltas.append(abs(iter_delta))
         null_max_task_deltas.append(iter_max_task)
+        null_weighted_deltas.append(iter_weighted / weight_total if weight_total > 0 else 0.0)
 
     sorted_abs = sorted(null_abs_deltas)
     sorted_max_task = sorted(null_max_task_deltas)
@@ -216,6 +249,12 @@ def calibrate_from_runs(
     agg_pos_fp = sum(1 for d in null_deltas if d >= bar)
     agg_neg_fp = sum(1 for d in null_deltas if d <= -bar)
     flip_fp = sum(1 for m in null_max_task_deltas if m >= flip_bar)
+
+    # Consequence-weighted aggregate FPR: weighted average per-task delta rate
+    # vs the bar expressed as a rate (bar / total opportunities).
+    bar_rate = bar / total_pairs if total_pairs > 0 else 0.0
+    weighted_fp = sum(1 for d in null_weighted_deltas if abs(d) >= bar_rate)
+    weighted_fpr = weighted_fp / iterations
 
     max_task_len = max((len(t["pairs"]) for t in all_tasks), default=1)
     rec_bar_5 = _recommend_threshold(null_abs_deltas, 0.05, total_pairs)
@@ -270,6 +309,14 @@ def calibrate_from_runs(
             "recommended_flip_bar_5pct": rec_flip_5,
             "recommended_flip_bar_5pct_fpr": round(rec_flip_5_fpr, 6),
             "recommended_flip_bar_1pct": rec_flip_1,
+        },
+        "weighted": {
+            "bar": bar,
+            "bar_rate": round(bar_rate, 6),
+            "observed_weighted_delta_rate": round(obs_weighted_delta_rate, 6),
+            "false_positives": weighted_fp,
+            "false_positive_rate": round(weighted_fpr, 6),
+            "task_weights": {t["task_id"]: t["weight"] for t in all_tasks},
         },
     }
 
@@ -362,12 +409,14 @@ def format_calibration_summary(cal: dict[str, Any]) -> str:
     """Return a concise one-line plain-English calibration summary."""
     agg = cal["aggregate"]
     flip = cal["per_task_flip"]
+    wtd = cal.get("weighted", {})
     mode_tag = "A/A" if cal.get("aa_mode") else cal.get("method", "permutation")
     return (
         f"Calibration ({mode_tag}, {cal['iterations']} resamples, {cal['total_opportunities']} opps/arm): "
         f"bar +/-{cal['bar']} FPR={agg['false_positive_rate']:.1%} "
         f"({agg['false_positives']}/{cal['iterations']}); "
         f"flip >={cal['flip_bar']} FWER={flip['family_wise_fpr']:.1%}; "
+        f"weighted bar rate {wtd.get('bar_rate', 0):.4f} FPR={wtd.get('false_positive_rate', 0):.1%}; "
         f"recommended <=5% FPR bars: +/-{agg['recommended_bar_5pct']} agg, "
         f">={flip['recommended_flip_bar_5pct']} flip."
     )

@@ -45,7 +45,7 @@ def test_pyproject_metadata_and_version_match():
         data = tomllib.load(fh)
     proj = data["project"]
     assert proj["name"] == "harnesslab-workbench"
-    assert proj["version"] == harnesslab.__version__ == "0.3.0"
+    assert proj["version"] == harnesslab.__version__ == "0.3.1"
     assert proj["license"] == "MIT"
     assert proj["license-files"] == ["LICENSE"]
     assert proj["scripts"]["harnesslab"] == "harnesslab.cli:main"

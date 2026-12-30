@@ -456,6 +456,19 @@ def parse_customer_tasks(
             setup_files = _parse_setup_files(row, idx)
             checks = _parse_checks(row, idx)
 
+            raw_weight = row.get("consequence_weight")
+            if raw_weight not in (None, ""):
+                try:
+                    weight = float(raw_weight)
+                except (TypeError, ValueError):
+                    raise TaskImportError(
+                        f"row {idx}, field 'consequence_weight': must be a positive number, got {raw_weight!r}")
+                if weight <= 0:
+                    raise TaskImportError(
+                        f"row {idx}, field 'consequence_weight': must be > 0, got {weight}")
+            else:
+                weight = 1.0
+
             if "script" in row and row["script"] not in (None, ""):
                 script = row["script"]
                 required_tools = row.get("required_tools", [])
@@ -471,6 +484,7 @@ def parse_customer_tasks(
                 "script": script,
                 "required_tools": required_tools,
                 "write_approvals": write_approvals,
+                "consequence_weight": weight,
             }
             try:
                 parse_task(task_obj)
@@ -499,6 +513,7 @@ def preview_rows(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "setup_files": list(t.get("setup_files", {}).keys()),
             "checks_count": len(t.get("checks", [])),
             "checks_summary": checks_summary,
+            "consequence_weight": t.get("consequence_weight", 1.0),
         })
     return rows
 

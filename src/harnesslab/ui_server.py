@@ -844,7 +844,7 @@ PAGE_HTML = """<!DOCTYPE html>
     <div id="impPreviewWrap" style="display:none; margin-top:12px;">
       <table>
         <thead>
-          <tr><th>ID</th><th>Prompt</th><th>Setup files</th><th>Checks</th></tr>
+          <tr><th>ID</th><th>Prompt</th><th>Setup Files</th><th>Checks</th><th>Weight</th></tr>
         </thead>
         <tbody id="impPreviewBody"></tbody>
       </table>
@@ -1426,7 +1426,8 @@ PAGE_HTML = """<!DOCTYPE html>
         tr.innerHTML = "<td><code>" + escapeHtml(t.id) + "</code></td>" +
           "<td>" + escapeHtml(t.prompt) + "</td>" +
           "<td>" + escapeHtml((t.setup_files || []).join(", ") || "-") + "</td>" +
-          "<td>" + escapeHtml(t.checks_summary || "") + "</td>";
+          "<td>" + escapeHtml(t.checks_summary || "") + "</td>" +
+          "<td class=\"num\">" + escapeHtml(String(t.consequence_weight != null ? t.consequence_weight : 1.0)) + "</td>";
         impPreviewBody.appendChild(tr);
       });
       impPreviewWrap.style.display = "block";

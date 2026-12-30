@@ -289,12 +289,14 @@ def _save_interleaved_checkpoint(state: dict, completed_a: set, completed_b: set
 
 
 def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: str,
-                     *, trials: int, temperature, seed_base,
+                     *, task_trials: dict[str, int], temperature, seed_base,
                      provider_a, provider_b, provenance_a: dict, provenance_b: dict,
                      fail_fast: int, checkpoint_path: str, state: dict) -> tuple[list, list, str | None]:
     """Run paired units in deterministic order: for each task index i, trial index j,
-    run arm A then arm B before advancing. Fail-fast counts consecutive provider
-    failures across the interleaved stream. Checkpoint is saved after every unit."""
+    run arm A then arm B before advancing. Each task gets task_trials[task.id] trials
+    (proportional to consequence weight; preregistered and recorded in the report).
+    Fail-fast counts consecutive provider failures across the interleaved stream.
+    Checkpoint is saved after every unit."""
     tasks = load_task_set(taskset_dir)
     results_a: list = []
     results_b: list = []
@@ -303,7 +305,8 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     completed_a = set(state.get("arms", {}).get("a", {}).get("completed", []))
     completed_b = set(state.get("arms", {}).get("b", {}).get("completed", []))
     for i, task in enumerate(tasks):
-        for j in range(trials):
+        n_trials = int(task_trials.get(task.id, 1))
+        for j in range(n_trials):
             if aborted_reason is not None:
                 # Not attempted: do NOT mark completed so a resume can run them.
                 results_a.append(_NotAttempted(task.id))
@@ -361,6 +364,45 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     _atomic_write_json(checkpoint_path, state)
     return results_a, results_b, aborted_reason
 
+def _allocate_trials(base_trials: int, task_weights: dict[str, float]) -> tuple[dict[str, int], str]:
+    """Preregistered proportional trial allocation: each task gets
+    max(1, round(base_trials * consequence_weight)) trials. Uniform when all
+    weights are 1.0 (backward compatible). Deterministic from base trials +
+    weights, recorded in the report so the allocation is auditable."""
+    if all(w == 1.0 for w in task_weights.values()):
+        return {tid: base_trials for tid in task_weights}, (
+            f"uniform {base_trials} trials/task (all consequence weights == 1.0)")
+    allocation = {tid: max(1, round(base_trials * w)) for tid, w in task_weights.items()}
+    return allocation, (
+        f"proportional: max(1, round({base_trials} * consequence_weight)) trials/task")
+
+
+def _weighted_pass_rate(results: list, task_weights: dict[str, float],
+                        by_id: dict[str, list]) -> dict[str, Any]:
+    """Weighted pass rate = sum(weight_i * pass_rate_i) / sum(weight_i) over
+    measured tasks, reported beside the unweighted rate."""
+    weight_total = 0.0
+    passed_weighted = 0.0
+    measured_weighted_tasks = 0
+    for tid, weight in task_weights.items():
+        rlist = by_id.get(tid, [])
+        passed = sum(1 for r in rlist if r.verdict == "PASS")
+        measured = sum(1 for r in rlist if r.verdict in ("PASS", "FAIL"))
+        if measured == 0:
+            continue
+        rate = passed / measured
+        weight_total += weight
+        passed_weighted += weight * rate
+        measured_weighted_tasks += 1
+    rate = (passed_weighted / weight_total) if weight_total > 0 else 0.0
+    return {
+        "pass_rate": round(rate, 6),
+        "passed_weighted": round(passed_weighted, 6),
+        "weight_total": round(weight_total, 6),
+        "measured_tasks": measured_weighted_tasks,
+    }
+
+
 def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             trials: int = 1, temperature: float | None = None,
             seed_base: int = 20261227, *,
@@ -385,6 +427,11 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     elif provider_a is not None and getattr(provider_a, "num_ctx", None) is not None:
         prov_a["num_ctx"] = provider_a.num_ctx
         prov_b["num_ctx"] = getattr(provider_b, "num_ctx", prov_a["num_ctx"])
+
+    # Consequence weights + preregistered proportional trial allocation.
+    tasks = load_task_set(taskset_dir)
+    task_weights = {t.id: t.consequence_weight for t in tasks}
+    task_trials, allocation_rule = _allocate_trials(trials, task_weights)
 
     # Preflight before any trial/output dir side effects beyond reading config.
     if provider_a is not None and hasattr(provider_a, "preflight"):
@@ -461,7 +508,7 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     os.makedirs(dir_b, exist_ok=True)
 
     results_a, results_b, abort_reason = _run_interleaved(harness_a, harness_b, taskset_dir, dir_a, dir_b,
-                                                          trials=trials, temperature=temperature,
+                                                          task_trials=task_trials, temperature=temperature,
                                                           seed_base=seed_base,
                                                           provider_a=provider_a, provider_b=provider_b,
                                                           provenance_a=prov_a, provenance_b=prov_b,
@@ -473,7 +520,9 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     report = _build_report(harness_a, harness_b, harness_a_path, harness_b_path,
                            taskset_dir, results_a, results_b, trials, temperature, seed_base,
                            prov_a, prov_b, abort_a, abort_b, report_dir=report_dir,
-                           calibration=calibration)
+                           calibration=calibration,
+                           task_weights=task_weights, task_trials=task_trials,
+                           allocation_rule=allocation_rule)
     report["report_dir"] = report_dir
     _atomic_write_json(os.path.join(report_dir, "comparison.json"), report)
     _write_compare_md(report_dir, report, harness_a, harness_b, taskset_dir, trials, temperature, seed_base)
@@ -484,14 +533,15 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
     return report_dir
 
 
-def _collect_results_from_traces(run_dir: str, tasks: list, trials: int) -> list:
+def _collect_results_from_traces(run_dir: str, tasks: list, task_trials: dict[str, int]) -> list:
     """Authoritative result list: one entry per (task, trial) in deterministic order.
-    Uses trace file if present; otherwise NOT_ATTEMPTED. This makes report counts
-    derive from completed trial records exactly."""
+    Uses trace file if present; otherwise NOT_ATTEMPTED. Each task contributes
+    task_trials[task.id] trials (proportional to consequence weight)."""
     traces_dir = os.path.join(run_dir, "traces")
     out = []
     for task in tasks:
-        for j in range(trials):
+        n_trials = int(task_trials.get(task.id, 1))
+        for j in range(n_trials):
             tr = _load_existing_trace(traces_dir, task.id, j)
             if tr is not None:
                 out.append(_ResultFromTrace(tr))
@@ -503,12 +553,15 @@ def _collect_results_from_traces(run_dir: str, tasks: list, trials: int) -> list
 def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_dir,
                   results_a, results_b, trials, temperature, seed_base, prov_a, prov_b,
                   abort_a, abort_b, *, report_dir: str | None = None,
-                  calibration: dict[str, Any] | None = None) -> dict[str, Any]:
+                  calibration: dict[str, Any] | None = None,
+                  task_weights: dict[str, float] | None = None,
+                  task_trials: dict[str, int] | None = None,
+                  allocation_rule: str | None = None) -> dict[str, Any]:
     # Authoritative source: traces on disk when available (reconciles partial/abort runs).
     tasks = load_task_set(taskset_dir)
     if report_dir is not None:
-        results_a = _collect_results_from_traces(os.path.join(report_dir, "a"), tasks, trials)
-        results_b = _collect_results_from_traces(os.path.join(report_dir, "b"), tasks, trials)
+        results_a = _collect_results_from_traces(os.path.join(report_dir, "a"), tasks, task_trials or {t.id: trials for t in tasks})
+        results_b = _collect_results_from_traces(os.path.join(report_dir, "b"), tasks, task_trials or {t.id: trials for t in tasks})
     by_id_a: dict[str, list] = {}
     for r in results_a:
         by_id_a.setdefault(r.task_id, []).append(r)
@@ -540,6 +593,8 @@ def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_
             flip = "none"
         task_rows.append({
             "task_id": tid,
+            "consequence_weight": task_weights.get(tid, 1.0) if task_weights else 1.0,
+            "allocated_trials": task_trials.get(tid, trials) if task_trials else trials,
             "a_verdict": _aggregate_verdict(a_passed, a_measured),
             "b_verdict": _aggregate_verdict(b_passed, b_measured),
             "a_passed": a_passed, "b_passed": b_passed,
@@ -582,16 +637,44 @@ def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_
     if fpr is not None:
         stat_parts.insert(0, f"A/A calibration false-positive rate: {fpr}%.")
     statistical_note = " ".join(stat_parts)
+
+    # Consequence-weighted verdict (beside unweighted).
+    task_weights = task_weights or {t.id: 1.0 for t in tasks}
+    weighted_a = _weighted_pass_rate(results_a, task_weights, by_id_a)
+    weighted_b = _weighted_pass_rate(results_b, task_weights, by_id_b)
+    w_delta = round(weighted_b["pass_rate"] - weighted_a["pass_rate"], 6)
+    delta = stats_b["passed"] - stats_a["passed"]
     verdict_line = (
         f"{name_b} passed {stats_b['passed']}/{stats_b['measured']} measured "
+        f"(weighted {weighted_b['pass_rate']}, unweighted {stats_b['passed']}/{stats_b['measured']}) "
         f"({stats_b['unmeasured']} unmeasured, {stats_b['not_attempted']} not attempted); "
         f"{name_a} passed {stats_a['passed']}/{stats_a['measured']} measured "
+        f"(weighted {weighted_a['pass_rate']}, unweighted {stats_a['passed']}/{stats_a['measured']}) "
         f"({stats_a['unmeasured']} unmeasured, {stats_a['not_attempted']} not attempted). "
         f"{name_b} fixed {fixed} task(s), broke {broke} task(s). "
         f"{statistical_note}"
     )
     if abort_reason:
         verdict_line = f"ABORTED: {abort_reason} " + verdict_line
+
+    consequence = {
+        "allocation_rule": allocation_rule or f"uniform {trials} trials/task",
+        "task_weights": {tid: task_weights.get(tid, 1.0) for tid in task_ids},
+        "task_trials": {tid: (task_trials.get(tid, trials) if task_trials else trials) for tid in task_ids},
+        "weighted": {
+            "a": weighted_a,
+            "b": weighted_b,
+            "delta": w_delta,
+        },
+        "unweighted": {
+            "a": {"pass_rate": (stats_a["passed"] / stats_a["measured"]) if stats_a["measured"] else 0.0,
+                  "passed": stats_a["passed"], "measured": stats_a["measured"]},
+            "b": {"pass_rate": (stats_b["passed"] / stats_b["measured"]) if stats_b["measured"] else 0.0,
+                  "passed": stats_b["passed"], "measured": stats_b["measured"]},
+            "delta": delta,
+        },
+    }
+
     return {
         "report_id": _now_stamp_compare(),
         "trials": trials,
@@ -615,6 +698,7 @@ def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_
         "abort_reason": abort_reason,
         "provenance": {"a": prov_a, "b": prov_b},
         "tasks": task_rows,
+        "consequence": consequence,
     }
 
 
@@ -650,14 +734,28 @@ def _write_compare_md(report_dir: str, report: dict, harness_a, harness_b, tasks
         f"| Seconds | {stats_a['seconds']} | {stats_b['seconds']} |",
         f"| Tool calls | {stats_a['tool_calls']} | {stats_b['tool_calls']} |",
         "",
-        "| Task | A passed/measured | B passed/measured | Flip | A unmeas | B unmeas | A not-attempted | B not-attempted |",
-        "|---|---:|---:|---|---:|---:|---:|---:|",
+        "| Task | Weight | A trials | B trials | A passed/measured | B passed/measured | Flip | A unmeas | B unmeas | A not-att | B not-att |",
+        "|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|",
     ]
     for row in report["tasks"]:
         lines.append(
-            f"| {row['task_id']} | {row['a_passed']}/{row['a_measured']} | {row['b_passed']}/{row['b_measured']} | {row['flip']} | "
+            f"| {row['task_id']} | {row.get('consequence_weight', 1.0)} | {row.get('allocated_trials', trials)} | {row.get('allocated_trials', trials)} | "
+            f"{row['a_passed']}/{row['a_measured']} | {row['b_passed']}/{row['b_measured']} | {row['flip']} | "
             f"{row.get('a_unmeasured',0)} | {row.get('b_unmeasured',0)} | {row.get('a_not_attempted',0)} | {row.get('b_not_attempted',0)} |"
         )
     lines.append("")
+    cons = report.get("consequence") or {}
+    w = cons.get("weighted", {})
+    delta = stats_b["passed"] - stats_a["passed"]
+    lines.extend([
+        "## Consequence (weighted verdict beside unweighted)",
+        f"- Allocation rule: {cons.get('allocation_rule', '')}",
+        f"- Arm A weighted pass rate: {w.get('a',{}).get('pass_rate')} (weight_total {w.get('a',{}).get('weight_total')}); "
+        f"unweighted {stats_a['passed']}/{stats_a['measured']}",
+        f"- Arm B weighted pass rate: {w.get('b',{}).get('pass_rate')} (weight_total {w.get('b',{}).get('weight_total')}); "
+        f"unweighted {stats_b['passed']}/{stats_b['measured']}",
+        f"- Weighted delta (B - A): {w.get('delta')}; unweighted delta: {delta}",
+        "",
+    ])
     with open(os.path.join(report_dir, "comparison.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))

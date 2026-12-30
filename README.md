@@ -64,7 +64,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
 - Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), `examples/openai-compatible.json` (OpenAI-compatible API provider), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
-- Hermetic pytest suite (191 tests; tmp dirs only; no network, no Ollama, no corpus).
+- Hermetic pytest suite (201 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
@@ -150,7 +150,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 191 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 201 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -490,6 +490,6 @@ We run structured A/B harness evaluations using your real tasks (imported via CS
 - `examples/bare.json`, `examples/guarded.json`, `examples/openai-compatible.json` — example harnesses (scripted and OpenAI-compatible);
   `examples/customer-tasks-sample.csv` — sample import file;
   `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
-- `tests/` — hermetic pytest suite (173 tests; corpus-dependency class HERMETIC).
+- `tests/` — hermetic pytest suite (201 tests; corpus-dependency class HERMETIC).
 - `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).

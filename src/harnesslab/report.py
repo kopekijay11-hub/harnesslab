@@ -169,6 +169,34 @@ def build_one_page_report(
     seed_policy = comp.get("seed_policy") or "paired seeds across arms"
     prov = _extract_provenance(comp, comp_dir)
 
+    # Consequence-weighted verdict beside unweighted.
+    consequence = comp.get("consequence") or {}
+    weighted = consequence.get("weighted") or {}
+    unweighted = consequence.get("unweighted") or {}
+    if not unweighted:
+        unweighted = {"a": {"passed": 0, "measured": 0, "pass_rate": 0.0},
+                      "b": {"passed": 0, "measured": 0, "pass_rate": 0.0},
+                      "delta": 0.0}
+    task_weights = consequence.get("task_weights") or {}
+    task_trials = consequence.get("task_trials") or {}
+    allocation_rule = consequence.get("allocation_rule") or f"uniform {trials} trials/task"
+    w_delta = weighted.get("delta", 0.0)
+    if w_delta is None:
+        w_delta = 0.0
+    w_a = weighted.get("a") or {}
+    w_b = weighted.get("b") or {}
+    if not w_a:
+        w_a = {"pass_rate": 0.0, "passed_weighted": 0.0, "weight_total": 0.0, "measured_tasks": 0}
+    if not w_b:
+        w_b = {"pass_rate": 0.0, "passed_weighted": 0.0, "weight_total": 0.0, "measured_tasks": 0}
+    consequence_verdict_line = (
+        f"weighted: B {w_b.get('pass_rate')} vs A {w_a.get('pass_rate')} "
+        f"(delta {_signed(w_delta)}); "
+        f"unweighted: B {unweighted.get('b',{}).get('passed')}/{unweighted.get('b',{}).get('measured')} "
+        f"vs A {unweighted.get('a',{}).get('passed')}/{unweighted.get('a',{}).get('measured')} "
+        f"(delta {unweighted.get('delta')})"
+    )
+
     method_line = (
         f"Paired interleaved A/B comparison: {len(task_rows)} tasks x {trials} trials/arm "
         f"({a['total']} opportunities/arm), temperature={temperature}, "
@@ -244,6 +272,18 @@ def build_one_page_report(
         "limits": limits,
         "provenance": prov,
         "calibration": cal_data,
+        "consequence": {
+            "allocation_rule": allocation_rule,
+            "task_weights": {str(k): v for k, v in task_weights.items()},
+            "task_trials": {str(k): v for k, v in task_trials.items()},
+            "weighted": {
+                "a": w_a,
+                "b": w_b,
+                "delta": w_delta,
+            },
+            "unweighted": unweighted,
+            "verdict_line": consequence_verdict_line,
+        },
     }
 
 
@@ -296,6 +336,26 @@ def render_report_markdown(summary: dict[str, Any]) -> str:
             f"{row['flip']} | {mark} | {row['a_unmeasured']}/{row['a_not_attempted']} | "
             f"{row['b_unmeasured']}/{row['b_not_attempted']} |"
         )
+
+    lines.extend(["", "## Consequence (weighted verdict beside unweighted)", ""])
+    cons = summary["consequence"]
+    lines.append(f"- Allocation rule: {cons['allocation_rule']}")
+    lines.append(
+        f"- Arm A weighted pass rate: {cons['weighted']['a']['pass_rate']} "
+        f"(weight_total {cons['weighted']['a']['weight_total']}); "
+        f"unweighted {cons['unweighted']['a']['passed']}/{cons['unweighted']['a']['measured']}"
+    )
+    lines.append(
+        f"- Arm B weighted pass rate: {cons['weighted']['b']['pass_rate']} "
+        f"(weight_total {cons['weighted']['b']['weight_total']}); "
+        f"unweighted {cons['unweighted']['b']['passed']}/{cons['unweighted']['b']['measured']}"
+    )
+    lines.append(
+        f"- Weighted delta (B - A): {_signed(cons['weighted']['delta'])}; "
+        f"unweighted delta: {_signed(cons['unweighted']['delta'])}"
+    )
+    lines.append(f"- Weighted verdict: {cons['verdict_line']}")
+    lines.append("")
 
     lines.extend(["", "## Limits", ""])
     for lim in summary["limits"]:
@@ -452,6 +512,20 @@ def render_report_html(summary: dict[str, Any]) -> str:
       {"".join(task_rows_html)}
     </tbody>
   </table>
+
+  <h2>Consequence (weighted verdict beside unweighted)</h2>
+  <ul>
+    <li><b>Allocation rule:</b> {html.escape(str(summary['consequence']['allocation_rule']))}</li>
+    <li><b>Arm A:</b> weighted pass rate {html.escape(str(summary['consequence']['weighted']['a']['pass_rate']))}
+      (weight total {html.escape(str(summary['consequence']['weighted']['a']['weight_total']))});
+      unweighted {html.escape(str(summary['consequence']['unweighted']['a']['passed']))}/{html.escape(str(summary['consequence']['unweighted']['a']['measured']))}</li>
+    <li><b>Arm B:</b> weighted pass rate {html.escape(str(summary['consequence']['weighted']['b']['pass_rate']))}
+      (weight total {html.escape(str(summary['consequence']['weighted']['b']['weight_total']))});
+      unweighted {html.escape(str(summary['consequence']['unweighted']['b']['passed']))}/{html.escape(str(summary['consequence']['unweighted']['b']['measured']))}</li>
+    <li><b>Weighted delta (B - A):</b> {_signed(summary['consequence']['weighted']['delta'])}; 
+      <b>unweighted delta:</b> {_signed(summary['consequence']['unweighted']['delta'])}</li>
+    <li><b>Weighted verdict:</b> {html.escape(str(summary['consequence']['verdict_line']))}</li>
+  </ul>
 
   <h2>Limits</h2>
   <ul>{limits_html}</ul>
