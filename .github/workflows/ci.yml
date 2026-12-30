@@ -49,8 +49,12 @@ jobs:
           /tmp/hl-smoke/bin/harnesslab --version
           /tmp/hl-smoke/bin/harnesslab compare examples/bare.json examples/guarded.json tasks/starter
       - name: Publish to PyPI (scoped token)
-        if: ${{ secrets.PYPI_API_TOKEN != '' }}
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: twine upload dist/*
+        run: |
+          if [ -n "${TWINE_PASSWORD}" ]; then
+            twine upload dist/*
+          else
+            echo "No PYPI_API_TOKEN secret configured; skipping PyPI publish."
+          fi
