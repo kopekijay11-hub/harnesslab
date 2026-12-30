@@ -12,10 +12,16 @@ import secrets
 import sys
 
 from . import __version__
+from .calibrate import (
+    CalibrationError,
+    calibrate_from_runs,
+    render_preregistration_template,
+    run_aa_calibration,
+)
 from .capture import CaptureError
 from .compare import compare
 from .config import ValidationError
-from .importer import TaskImportError, import_tasks_file
+from .importer import TaskImportError, import_nemesis_file, import_tasks_file
 from .providers import PreflightError
 from .report import ReportError, generate_report
 from .runner import run
@@ -49,9 +55,11 @@ def _print_usage(stream=None) -> None:
     print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=stream)
     print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=stream)
     print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=stream)
-    print("       harnesslab import-tasks <file> --out <taskset_dir> [--format csv|json|markdown] [--dry-run]", file=stream)
+    print("       harnesslab import-tasks <file> --out <taskset_dir> [--format csv|json|markdown|nemesis] [--dry-run]", file=stream)
+    print("       harnesslab import-nemesis <file.json> --out <taskset_dir> [--dry-run]", file=stream)
+    print("       harnesslab calibrate [<run_dir> ...] [--aa <harness.json> <taskset_dir>] [options]", file=stream)
     print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=stream)
-    print("       harnesslab report <run_dir> [--bar N] [--flip-bar N]", file=stream)
+    print("       harnesslab report <run_dir> [--bar N] [--flip-bar N] [--calibration <file>]", file=stream)
     print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=stream)
     print("       harnesslab --help | -h | --version | -V", file=stream)
 
@@ -138,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
             return _capture_main(argv[1:])
         if command == "import-tasks":
             return _import_tasks_main(argv[1:])
+        if command == "import-nemesis":
+            return _import_nemesis_main(argv[1:])
+        if command == "calibrate":
+            return _calibrate_main(argv[1:])
         if command == "ui":
             return _ui_main(argv[1:])
         if command == "study":
@@ -149,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     except PreflightError as exc:
         print(f"preflight refused: {exc}", file=sys.stderr)
         return 2
-    except (CaptureError, ReportError, StudyError, TaskImportError, ValidationError, ValueError, OSError) as exc:
+    except (CalibrationError, CaptureError, ReportError, StudyError, TaskImportError, ValidationError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -204,12 +216,98 @@ def _report_main(argv: list[str]) -> int:
     parser.add_argument("run_dir")
     parser.add_argument("--bar", type=int, default=6)
     parser.add_argument("--flip-bar", type=int, default=3)
+    parser.add_argument("--calibration", default=None)
     args = parser.parse_args(argv)
 
-    result = generate_report(args.run_dir, bar=args.bar, flip_bar=args.flip_bar)
+    result = generate_report(args.run_dir, bar=args.bar, flip_bar=args.flip_bar, calibration=args.calibration)
     print(result["verdict_line"])
     print(f"report markdown: {result['md_path']}")
     print(f"report html: {result['html_path']}")
+    return 0
+
+
+def _calibrate_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab calibrate")
+    parser.add_argument("targets", nargs="*", help="run_dir(s) for trace resampling, or <harness.json> <taskset_dir> with --aa")
+    parser.add_argument("--aa", action="store_true", help="run live A/A mode with the same harness config on both arms")
+    parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--seed-base", type=int, default=20261229)
+    parser.add_argument("--bar", type=int, default=6)
+    parser.add_argument("--flip-bar", type=int, default=3)
+    parser.add_argument("--iterations", type=int, default=2000)
+    parser.add_argument("--seed", type=int, default=20261229)
+    parser.add_argument("--method", default="permutation", choices=["permutation", "bootstrap"])
+    parser.add_argument("--out", default=None, dest="out_dir")
+    parser.add_argument("--prereg-out", default=None)
+    parser.add_argument("--study-id", default="WO-NEXT")
+    parser.add_argument("--title", default="Calibrated Harness A/B Study")
+    args = parser.parse_args(argv)
+
+    if args.aa:
+        if len(args.targets) != 2:
+            print("usage: harnesslab calibrate --aa <harness.json> <taskset_dir> [options]", file=sys.stderr)
+            return 2
+        result = run_aa_calibration(
+            args.targets[0],
+            args.targets[1],
+            trials=args.trials,
+            temperature=args.temperature,
+            seed_base=args.seed_base,
+            bar=args.bar,
+            flip_bar=args.flip_bar,
+            iterations=args.iterations,
+            cal_seed=args.seed,
+            method=args.method,
+            out_dir=args.out_dir,
+        )
+    else:
+        if not args.targets:
+            print("usage: harnesslab calibrate <run_dir> [<run_dir2> ...] [options]", file=sys.stderr)
+            return 2
+        result = calibrate_from_runs(
+            args.targets,
+            bar=args.bar,
+            flip_bar=args.flip_bar,
+            iterations=args.iterations,
+            seed=args.seed,
+            method=args.method,
+            out_dir=args.out_dir,
+        )
+
+    print(result["verdict_line"])
+    print(f"calibration json: {result['calibration_json']}")
+    print(f"calibration markdown: {result['calibration_md']}")
+    if args.prereg_out:
+        prereg_text = render_preregistration_template(
+            result,
+            study_id=args.study_id,
+            title=args.title,
+        )
+        os.makedirs(os.path.dirname(os.path.abspath(args.prereg_out)), exist_ok=True)
+        with open(args.prereg_out, "w", encoding="utf-8") as fh:
+            fh.write(prereg_text)
+        print(f"preregistration template: {args.prereg_out}")
+    return 0
+
+
+def _import_nemesis_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab import-nemesis")
+    parser.add_argument("file")
+    parser.add_argument("--out", required=True, dest="out_dir")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    result = import_nemesis_file(args.file, args.out_dir, dry_run=args.dry_run)
+    print(result["preview"])
+    if args.dry_run:
+        print(f"dry-run: {result['count']} Nemesis case(s) validated (nothing written)")
+    else:
+        print(f"imported {result['count']} Nemesis case(s) into {result['out_dir']}")
     return 0
 
 

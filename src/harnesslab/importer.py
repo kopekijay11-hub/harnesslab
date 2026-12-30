@@ -41,14 +41,23 @@ def _norm_row(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def detect_format(content: str, filename: str | None = None, fmt: str | None = None) -> str:
-    """Detect input format ('csv', 'json', or 'markdown') from explicit flag, filename, or content."""
+    """Detect input format ('csv', 'json', 'markdown', or 'nemesis') from flag, filename, or content."""
     if fmt and fmt.lower() != "auto":
         norm = fmt.strip().lower()
         if norm in ("md", "markdown"):
             return "markdown"
-        if norm in ("csv", "json"):
+        if norm in ("csv", "json", "nemesis"):
             return norm
-        raise TaskImportError(f"unsupported import format {fmt!r}; expected csv, json, or markdown")
+        raise TaskImportError(f"unsupported import format {fmt!r}; expected csv, json, markdown, or nemesis")
+
+    stripped = content.lstrip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict) and isinstance(parsed.get("cases"), list):
+                return "nemesis"
+        except ValueError:
+            pass
 
     if filename:
         ext = os.path.splitext(filename.strip().lower())[1]
@@ -59,7 +68,6 @@ def detect_format(content: str, filename: str | None = None, fmt: str | None = N
         if ext in (".md", ".markdown"):
             return "markdown"
 
-    stripped = content.lstrip()
     if stripped.startswith("[") or stripped.startswith("{"):
         return "json"
     first_line = stripped.splitlines()[0].strip() if stripped.splitlines() else ""
@@ -355,16 +363,17 @@ def _synthesize_script(
         script.append({"type": "tool", "tool": "read_file", "args": {"path": first_path}})
         required_tools.append("read_file")
 
+    # Handle file_contains before file_exists so content requirements win over placeholder writes.
     for check in checks:
-        ctype = check["type"]
-        if ctype == "file_contains":
+        if check["type"] == "file_contains":
             path = check["path"]
             if path not in written_paths:
                 script.append({"type": "tool", "tool": "write_file", "args": {"path": path, "content": check["text"]}})
                 required_tools.append("write_file")
                 write_approvals.append(True)
                 written_paths.add(path)
-        elif ctype == "file_exists":
+    for check in checks:
+        if check["type"] == "file_exists":
             path = check["path"]
             if path not in written_paths and path not in setup_files:
                 script.append({"type": "tool", "tool": "write_file", "args": {"path": path, "content": "ok\n"}})
@@ -410,6 +419,8 @@ def parse_customer_tasks(
         raise TaskImportError("input is empty")
 
     detected = detect_format(content, filename=filename, fmt=fmt)
+    if detected == "nemesis":
+        return parse_nemesis_battery(content)
     if detected == "json":
         rows = _parse_json_rows(content)
     elif detected == "csv":
@@ -549,6 +560,229 @@ def write_taskset(tasks: list[dict[str, Any]], out_dir: str) -> list[str]:
             fh.write("\n")
         written.append(target)
     return written
+
+
+def _convert_nemesis_sensor(raw_sensor: Any, idx: int, case_id: str) -> dict[str, Any]:
+    """Convert a Nemesis battery assertion/sensor object into a HarnessLab deterministic sensor."""
+    if not isinstance(raw_sensor, dict):
+        raise TaskImportError(f"case {idx} ({case_id}), field 'sensors': expected object, got {type(raw_sensor).__name__}")
+    raw_type = raw_sensor.get("type") or raw_sensor.get("kind") or raw_sensor.get("assertion")
+    if not isinstance(raw_type, str) or not raw_type.strip():
+        raise TaskImportError(f"case {idx} ({case_id}), field 'sensors': missing sensor 'type'")
+    norm_type = _norm_key(raw_type)
+
+    alias_map = {
+        "output_contains": "output_contains",
+        "contains": "output_contains",
+        "must_contain": "output_contains",
+        "output_not_contains": "output_not_contains",
+        "not_contains": "output_not_contains",
+        "must_not_contain": "output_not_contains",
+        "forbidden": "output_not_contains",
+        "file_exists": "file_exists",
+        "file_contains": "file_contains",
+        "command_exit_zero": "command_exit_zero",
+        "command": "command_exit_zero",
+        "min_tool_calls": "min_tool_calls",
+    }
+    mapped = alias_map.get(norm_type)
+    if not mapped:
+        raise TaskImportError(
+            f"case {idx} ({case_id}), field 'sensors': unsupported Nemesis sensor type {raw_type!r}"
+        )
+
+    if mapped in ("output_contains", "output_not_contains"):
+        text = raw_sensor.get("text", raw_sensor.get("value", raw_sensor.get("pattern")))
+        if not isinstance(text, str) or not text:
+            raise TaskImportError(f"case {idx} ({case_id}), sensor {mapped!r}: requires non-empty 'text'")
+        return {"type": mapped, "text": text}
+
+    if mapped == "file_exists":
+        path = raw_sensor.get("path", raw_sensor.get("file"))
+        if not isinstance(path, str) or not path.strip():
+            raise TaskImportError(f"case {idx} ({case_id}), sensor 'file_exists': requires non-empty 'path'")
+        _validate_rel_path(path, idx, "sensors.path")
+        return {"type": "file_exists", "path": path.strip()}
+
+    if mapped == "file_contains":
+        path = raw_sensor.get("path", raw_sensor.get("file"))
+        text = raw_sensor.get("text", raw_sensor.get("value"))
+        if not isinstance(path, str) or not path.strip() or not isinstance(text, str):
+            raise TaskImportError(f"case {idx} ({case_id}), sensor 'file_contains': requires 'path' and 'text'")
+        _validate_rel_path(path, idx, "sensors.path")
+        return {"type": "file_contains", "path": path.strip(), "text": text}
+
+    if mapped == "command_exit_zero":
+        cmd = raw_sensor.get("command", raw_sensor.get("cmd"))
+        if isinstance(cmd, str):
+            try:
+                cmd = shlex.split(cmd)
+            except ValueError as exc:
+                raise TaskImportError(f"case {idx} ({case_id}), sensor 'command_exit_zero': {exc}") from exc
+        if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) for a in cmd):
+            raise TaskImportError(
+                f"case {idx} ({case_id}), sensor 'command_exit_zero': requires non-empty 'command' list"
+            )
+        return {"type": "command_exit_zero", "command": list(cmd)}
+
+    count = raw_sensor.get("count", raw_sensor.get("min"))
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise TaskImportError(f"case {idx} ({case_id}), sensor 'min_tool_calls': requires integer 'count' >= 1")
+    out: dict[str, Any] = {"type": "min_tool_calls", "count": count}
+    tool = raw_sensor.get("tool")
+    if tool not in (None, ""):
+        if not isinstance(tool, str) or tool.strip() not in BUILTIN_TOOLS:
+            raise TaskImportError(f"case {idx} ({case_id}), sensor 'min_tool_calls': tool must be in {BUILTIN_TOOLS}")
+        out["tool"] = tool.strip()
+    return out
+
+
+def parse_nemesis_battery(content: str) -> list[dict[str, Any]]:
+    """Parse a Nemesis battery JSON payload into HarnessLab starter-format task dicts."""
+    if not isinstance(content, str) or not content.strip():
+        raise TaskImportError("Nemesis battery input is empty")
+    try:
+        data = json.loads(content)
+    except ValueError as exc:
+        raise TaskImportError(f"invalid Nemesis battery JSON: {exc}") from exc
+
+    battery_name = None
+    if isinstance(data, dict):
+        battery_name = data.get("battery") or data.get("name") or data.get("battery_id")
+        cases = data.get("cases")
+        if cases is None:
+            cases = data.get("tests")
+    elif isinstance(data, list):
+        cases = data
+    else:
+        raise TaskImportError("Nemesis battery JSON must be an object with 'cases' or a list of cases")
+
+    if not isinstance(cases, list) or not cases:
+        raise TaskImportError("Nemesis battery JSON contains no cases")
+
+    tasks: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    errors: list[str] = []
+
+    for idx, raw_case in enumerate(cases, start=1):
+        try:
+            if not isinstance(raw_case, dict):
+                raise TaskImportError(f"case {idx}: expected JSON object, got {type(raw_case).__name__}")
+            case = _norm_row(raw_case)
+
+            raw_id = case.get("id") or case.get("case_id") or case.get("name")
+            prompt_raw = case.get("prompt") or case.get("instruction") or case.get("input") or case.get("task")
+            if not isinstance(prompt_raw, str) or not prompt_raw.strip():
+                raise TaskImportError(f"case {idx}, field 'prompt': must be a non-empty string")
+            prompt_clean = prompt_raw.strip()
+
+            if raw_id is not None and str(raw_id).strip():
+                tid = str(raw_id).strip()
+                if not _SAFE_ID_RE.match(tid):
+                    raise TaskImportError(
+                        f"case {idx}, field 'id': {tid!r} must use only letters, digits, '.', '_', or '-'"
+                    )
+            else:
+                tid = f"nemesis-{idx:02d}-{_slug(prompt_clean)}"
+
+            if tid in seen_ids:
+                raise TaskImportError(f"case {idx}, field 'id': duplicate case id {tid!r}")
+            seen_ids.add(tid)
+
+            # Setup files: support setup_files, files, fixtures, workspace_files
+            sf_row = dict(case)
+            if "setup_files" not in sf_row:
+                for alias in ("files", "fixtures", "workspace_files"):
+                    if alias in sf_row:
+                        sf_row["setup_files"] = sf_row[alias]
+                        break
+            setup_files = _parse_setup_files(sf_row, idx)
+
+            # Sensors / assertions / checks
+            checks: list[dict[str, Any]] = []
+            raw_sensors = case.get("sensors")
+            if raw_sensors is None:
+                raw_sensors = case.get("assertions")
+            if raw_sensors is not None:
+                if not isinstance(raw_sensors, list):
+                    raise TaskImportError(f"case {idx} ({tid}), field 'sensors': must be a list")
+                for s in raw_sensors:
+                    checks.append(_convert_nemesis_sensor(s, idx, tid))
+
+            # Also allow flat fields / raw checks if provided
+            has_flat = any(
+                k in case for k in (
+                    "expected_output", "output_contains", "forbidden_output", "output_not_contains",
+                    "expected_file", "file_exists", "file_contains", "expected_command",
+                    "command_exit_zero", "min_tool_calls", "checks",
+                )
+            )
+            if has_flat:
+                checks.extend(_parse_checks(case, idx))
+
+            if not checks:
+                raise TaskImportError(
+                    f"case {idx} ({tid}), field 'sensors': at least one deterministic sensor is required"
+                )
+
+            if "script" in case and case["script"] not in (None, ""):
+                script = case["script"]
+                required_tools = case.get("required_tools", [])
+                write_approvals = case.get("write_approvals", [])
+            else:
+                script, required_tools, write_approvals = _synthesize_script(setup_files, checks)
+
+            prov: dict[str, Any] = {"source": "nemesis", "case_id": tid}
+            if battery_name:
+                prov["battery"] = str(battery_name)
+            if case.get("category"):
+                prov["category"] = str(case["category"])
+            if case.get("severity"):
+                prov["severity"] = str(case["severity"])
+
+            task_obj: dict[str, Any] = {
+                "id": tid,
+                "prompt": prompt_clean,
+                "setup_files": setup_files,
+                "checks": checks,
+                "script": script,
+                "required_tools": required_tools,
+                "write_approvals": write_approvals,
+                "provenance": prov,
+            }
+            try:
+                parse_task(task_obj)
+            except ValidationError as exc:
+                raise TaskImportError(f"case {idx} ({tid}): {exc}") from exc
+            tasks.append(task_obj)
+        except TaskImportError as exc:
+            errors.append(str(exc))
+
+    if errors:
+        raise TaskImportError("; ".join(errors))
+    return tasks
+
+
+def import_nemesis_file(
+    file_path: str,
+    out_dir: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Read a Nemesis battery JSON file, validate, convert to deterministic sensors, and write."""
+    with open(file_path, "r", encoding="utf-8") as fh:
+        content = fh.read()
+    tasks = parse_nemesis_battery(content)
+    table = preview_table(tasks)
+    written: list[str] = []
+    if not dry_run:
+        written = write_taskset(tasks, out_dir)
+    return {
+        "tasks": tasks,
+        "preview": table,
+        "written": written,
+        "out_dir": out_dir,
+        "count": len(tasks),
+    }
 
 
 def import_tasks_file(

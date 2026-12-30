@@ -231,6 +231,38 @@ card to paste or upload a CSV/JSON/Markdown file, click **Preview** to inspect
 the parsed tasks, and click **Save taskset** to write under `tasks/<name>` and
 immediately select it in the Compare dropdown.
 
+## `harnesslab calibrate` — A/A calibration & preregistration bars (WO-013)
+
+Estimate empirical false-positive rates (FPR) for your aggregate and per-task
+flip bars using paired permutation or bootstrap resampling on existing traces, or
+run a live same-config A/A comparison:
+
+```bash
+# Resample existing study/compare traces (no model run)
+harnesslab calibrate runs/20261229-191143-627174-study --bar 6 --flip-bar 3 --iterations 2000 \
+  --prereg-out reports/WO-013-preregistration-template.md
+
+# Live A/A mode (same harness config on both arms)
+harnesslab calibrate --aa examples/bare.json tasks/starter --trials 5 --bar 6 --flip-bar 3
+
+# Inject measured calibration into a one-page report's Limits section
+harnesslab report runs/20261229-191143-627174-study --calibration runs/<cal>/calibration.json
+```
+
+On WO-004 (`llama3.1:8b`) and WO-005 (`qwen3:14b`) traces (2000 paired
+permutations), the `+/-6` aggregate bar has `0.0%–3.4%` FPR, while `>= 3`
+per-task flips across 12 tasks have `12.6%–25.4%` family-wise FPR (recommending
+`>= 4` or `>= 5` for `<= 5%` FWER). See `reports/WO-013-calibration-report.md`.
+
+## Nemesis battery import (WO-013)
+
+Convert a Nemesis battery JSON (`cases` + deterministic `assertions`/`sensors`)
+into a HarnessLab taskset with deterministic sensors and provenance:
+
+```bash
+harnesslab import-nemesis examples/nemesis-battery-sample.json --out tasks/nemesis-sample
+```
+
 ## Provider reliability / provenance (WO-004.2)
 
 - **Preflight (ollama only):** before trial 1, HarnessLab checks `/api/version` and `/api/tags` on the configured host, confirms the named model exists, and verifies `model.expected_digest` (or `model.digest`) when declared. Failure is a plain refusal (`preflight refused: ... No trials were attempted.`), exit code 2, no verdict-shaped run output.
@@ -404,7 +436,7 @@ appear in the A/B dropdowns without restarting the server.
 ## Harness Audit Service
 
 Want a reproducible, trace-backed audit of your agent harness before shipping prompt, tool, or permission changes?
-We run structured A/B harness evaluations using your real tasks (imported via CSV/JSON/Markdown), deterministic sensors, pre-registered pass/fail bars, and one-page HTML/Markdown reports with full run provenance.
+We run structured A/B harness evaluations using your real tasks (imported via CSV/JSON/Markdown or Nemesis battery JSON), deterministic sensors, A/A-calibrated false-positive bars, and one-page HTML/Markdown reports with full run provenance and calibrated limits.
 
 - **Contact:** `kopekijay11@gmail.com`
 - **Issues & inquiries:** https://github.com/kopekijay11-hub/harnesslab/issues

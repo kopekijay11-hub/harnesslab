@@ -88,7 +88,13 @@ def _extract_provenance(comp: dict[str, Any], comp_dir: str) -> dict[str, Any]:
     }
 
 
-def build_one_page_report(run_dir: str, *, bar: int = 6, flip_bar: int = 3) -> dict[str, Any]:
+def build_one_page_report(
+    run_dir: str,
+    *,
+    bar: int = 6,
+    flip_bar: int = 3,
+    calibration: dict[str, Any] | str | None = None,
+) -> dict[str, Any]:
     """Build structured one-page report data from ``comparison.json``."""
     comp_dir = resolve_comparison_dir(run_dir)
     comp_path = os.path.join(comp_dir, "comparison.json")
@@ -193,6 +199,29 @@ def build_one_page_report(run_dir: str, *, bar: int = 6, flip_bar: int = 3) -> d
             limits.append(f"Not floor-limited: both arms above {floor_limit}/{min_total} floor threshold.")
     limits.append("Scope: results apply only to this model, arm configurations, and task set.")
 
+    cal_data: dict[str, Any] | None = None
+    if isinstance(calibration, str):
+        try:
+            with open(calibration, "r", encoding="utf-8") as fh:
+                cal_data = json.load(fh)
+        except (OSError, ValueError) as exc:
+            raise ReportError(f"failed to read calibration file {calibration}: {exc}") from exc
+    elif isinstance(calibration, dict):
+        cal_data = calibration
+    else:
+        auto_cal = os.path.join(comp_dir, "calibration.json")
+        if os.path.isfile(auto_cal):
+            try:
+                with open(auto_cal, "r", encoding="utf-8") as fh:
+                    cal_data = json.load(fh)
+            except (OSError, ValueError):
+                cal_data = None
+
+    if cal_data and isinstance(cal_data.get("aggregate"), dict) and isinstance(cal_data.get("per_task_flip"), dict):
+        from .calibrate import format_calibration_limit_line
+
+        limits.append(format_calibration_limit_line(cal_data))
+
     verdict_headline = (
         f"Verdict: {verdict} (delta B-A = {_signed(delta)}, bar = +/-{bar}; "
         f"A {a['passed']}/{a['measured']} measured, B {b['passed']}/{b['measured']} measured)"
@@ -219,6 +248,7 @@ def build_one_page_report(run_dir: str, *, bar: int = 6, flip_bar: int = 3) -> d
         "method_line": method_line,
         "limits": limits,
         "provenance": prov,
+        "calibration": cal_data,
     }
 
 
@@ -440,9 +470,15 @@ def render_report_html(summary: dict[str, Any]) -> str:
 """
 
 
-def generate_report(run_dir: str, *, bar: int = 6, flip_bar: int = 3) -> dict[str, Any]:
+def generate_report(
+    run_dir: str,
+    *,
+    bar: int = 6,
+    flip_bar: int = 3,
+    calibration: dict[str, Any] | str | None = None,
+) -> dict[str, Any]:
     """Generate ``report.md`` and ``report.html`` inside the resolved comparison directory."""
-    summary = build_one_page_report(run_dir, bar=bar, flip_bar=flip_bar)
+    summary = build_one_page_report(run_dir, bar=bar, flip_bar=flip_bar, calibration=calibration)
     comp_dir = summary["comp_dir"]
     md_path = os.path.join(comp_dir, "report.md")
     html_path = os.path.join(comp_dir, "report.html")
