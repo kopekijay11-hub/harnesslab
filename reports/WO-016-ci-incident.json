@@ -1,0 +1,34 @@
+{
+  "work_order": "WO-016",
+  "ci_incident": {
+    "failed_commits": [
+      {"sha": "444f980", "message": "WO-016: release 0.2.1 (version bump + changelog)", "run_id": 52691011764, "conclusion": "failure"},
+      {"sha": "b942456", "message": "test: align packaging smoke version with release 0.2.1", "run_id": 52691173417, "conclusion": "failure"},
+      {"sha": "6959bdb", "message": "WO-016: add audit fix + release report JSON", "run_id": 52691326916, "conclusion": "failure"}
+    ],
+    "green_commit": {"sha": "69a961b", "message": "WO-016 F11: install pytest-cov in CI dev extras so coverage gate is recognized", "run_id": 52695331348, "conclusion": "success", "run_url": "https://github.com/kopekijay11-hub/harnesslab/actions/runs/52695331348"},
+    "ci_url_pattern": "https://github.com/kopekijay11-hub/harnesslab/actions/runs/<RUN_ID>"
+  },
+  "cause": {
+    "category": "missing_dev_dependency",
+    "hermetic": false,
+    "corpus": false,
+    "summary": "F11 added `addopts = [\"--cov=harnesslab\", \"--cov-fail-under=84\"]` to pyproject.toml, but CI installs `.[dev] = [\"pytest>=7.0\", \"build>=1.0\"]` with no `pytest-cov`. pytest therefore rejected `--cov=...` as unrecognized arguments on every Python matrix job (3.10/3.11/3.12/3.13/3.14), exiting code 4 before any test ran. Not a hermetic or corpus dependency issue; all tests are hermetic (temp dirs, scripted providers, no network/Ollama/corpus).",
+    "evidence": "CI log: \"pytest: error: unrecognized arguments: --cov=harnesslab --cov-fail-under=84\" across all five Python versions. WO-015 baseline (no coverage addopts) passed 51s; WO-016 commits failed ~36s at argument parsing."
+  },
+  "fix": {
+    "sha": "69a961b",
+    "change": "pyproject.toml [project.optional-dependencies] dev: \"pytest>=7.0\", \"pytest-cov>=7.0\", \"build>=1.0\"",
+    "rationale": "Adds pytest-cov (which pulls in coverage) to CI dev extras so the F11 coverage gate addopts are recognized and enforced in CI, not only locally.",
+    "files_changed": ["pyproject.toml"]
+  },
+  "verification": {
+    "green_run_id": 52695331348,
+    "green_run_conclusion": "success",
+    "python_matrix": ["3.10", "3.11", "3.12", "3.13", "3.14"],
+    "local_tests_passed": 173,
+    "local_coverage": "84.50% (gate >=84% reached)",
+    "ci_green_proof": "gh run watch 52695331348 returned success; all five pytest matrix jobs completed.",
+    "not_local_only": true
+  }
+}
