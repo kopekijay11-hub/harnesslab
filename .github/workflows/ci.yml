@@ -3,12 +3,14 @@ name: CI
 on:
   push:
     branches: ["main"]
+    tags: ["v*"]
   pull_request:
     branches: ["main"]
 
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    if: github.ref_type != 'tags'
     strategy:
       fail-fast: false
       matrix:
@@ -25,3 +27,31 @@ jobs:
           pip install -e ".[dev]"
       - name: Run pytest
         run: pytest -q
+
+  release:
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build and publish tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+      - name: Build wheel and sdist
+        run: python -m build
+      - name: Smoke test (clean venv, no model/keys)
+        run: |
+          python3 -m venv /tmp/hl-smoke
+          WHL=$(ls dist/harnesslab_workbench-*.whl)
+          /tmp/hl-smoke/bin/pip install --no-index "$WHL"
+          /tmp/hl-smoke/bin/harnesslab --version
+          /tmp/hl-smoke/bin/harnesslab compare examples/bare.json examples/guarded.json tasks/starter
+      - name: Publish to PyPI (scoped token)
+        if: ${{ secrets.PYPI_API_TOKEN != '' }}
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload dist/*

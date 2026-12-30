@@ -1,0 +1,83 @@
+{
+  "work_order": "WO-017",
+  "title": "Universal OpenAI-compatible provider + release 0.3.0",
+  "operator_approved": "2026-12-30",
+  "base_commit": "078c952",
+  "base_state": "origin/main clean, 173 tests passing, CI green",
+  "premise": "origin/main 078c952 clean, 173 tests STOP mismatch (no pre-existing failures)",
+  "constraints": {
+    "fake_http_only": true,
+    "no_real_model": true,
+    "no_api_keys_in_config_or_traces": true,
+    "no_deletions": true
+  },
+  "features": [
+    {
+      "id": "P01",
+      "title": "OpenAI-compatible provider (openai_compatible)",
+      "status": "done",
+      "files": ["src/harnesslab/config.py", "src/harnesslab/providers.py", "src/harnesslab/runner.py", "src/harnesslab/compare.py"],
+      "guard_test": "tests/test_openai_provider.py",
+      "behavior": "New provider speaks the OpenAI chat-completions API (POST {base_url}/chat/completions, GET {base_url}/models). Configured via model.base_url, model.model_id, model.api_key_env. The API key is read from os.environ[api_key_env] at request time (Authorization: Bearer) and never stored in config, traces, or provenance -- only the env var NAME (api_key_env) is recorded. Sends the five built-in tool schemas and parses tool calls from choices[0].message.tool_calls, falling back to a plain-text final answer. Preflight GETs /models to confirm reachability and model presence before trial 1; failure raises PreflightError with zero trials attempted."
+    },
+    {
+      "id": "P02",
+      "title": "Schema validation for openai_compatible",
+      "status": "done",
+      "files": ["src/harnesslab/config.py"],
+      "guard_test": "tests/test_openai_provider.py (test_config_openai_compatible_parses, test_config_openai_compatible_missing_fields_fail)",
+      "behavior": "PROVIDERS includes openai_compatible. ModelConfig gains base_url and api_key_env. For openai_compatible, base_url and api_key_env are required (non-empty strings); api_key_env is validated as an env-var NAME only. base_url/api_key_env are added to the model's allowed keys."
+    },
+    {
+      "id": "P03",
+      "title": "Engine wiring (runner + compare)",
+      "status": "done",
+      "files": ["src/harnesslab/runner.py", "src/harnesslab/compare.py"],
+      "guard_test": "tests/test_openai_provider.py (end-to-end smoke via runner)",
+      "behavior": "runner.run() and compare._make_provider() instantiate OpenAICompatibleProvider for openai_compatible harnesses and call preflight() before trials. Provenance records endpoint_host (base_url), model_name, api_key_env (name only), num_ctx; never the key value."
+    },
+    {
+      "id": "P04",
+      "title": "UI provider picker (plain English)",
+      "status": "done",
+      "files": ["src/harnesslab/ui_server.py"],
+      "guard_test": "tests/test_ui_page.py, tests/test_ui_variant.py",
+      "behavior": "Variant builder offers a plain-English provider picker: Scripted (local deterministic fake model, no API key), OpenAI-compatible (API: base_url + api_key_env), Ollama (local model, real-model run). base_url and api_key_env fields show for OpenAI-compatible. Ollama remains refused in the builder (read-only in v1). get_harness returns base_url/api_key_env so loading an API provider populates the form. No external URLs/CDN in the page."
+    }
+  ],
+  "examples": [
+    "examples/openai-compatible.json -- OpenAI-compatible harness (gpt-4o-mini, base_url, api_key_env: OPENAI_API_KEY)"
+  ],
+  "release": {
+    "version": "0.3.0",
+    "tag": "v0.3.0",
+    "branch": "main",
+    "pushed": false,
+    "ci": "GitHub Actions .github/workflows/ci.yml: pytest on push/PR to main; release job on tag push (v*) builds wheel+sdist, runs a clean-venv smoke test (harnesslab --version + scripted compare), and publishes to PyPI via twine using the scoped PYPI_API_TOKEN secret (publish skipped when the token is absent).",
+    "changelog": "CHANGELOG.md updated with 0.3.0 entry",
+    "pyproject_version": "0.3.0",
+    "package_version": "0.3.0",
+    "pypi_upload": "configured; not performed -- no scoped token / twine credentials available in this environment; dist/ wheel+sdist staged and ready for `twine upload dist/*` with the release scoped token",
+    "smoke_test": "passed locally -- clean venv installed the 0.3.0 wheel, `harnesslab --version` -> 0.3.0, end-to-end scripted compare ran; openai_compatible end-to-end through a fake HTTP server passed 1/1 with no key leakage in traces"
+  },
+  "verification": {
+    "tests_passed": 181,
+    "baseline_tests": 173,
+    "new_tests": 8,
+    "coverage_total": "84.01%",
+    "coverage_gate": ">=84% reached",
+    "lint/typecheck": "no separate lint/typecheck command configured; pytest with coverage gate (--cov-fail-under=84) is the gate",
+    "all_guard_tests_pass": true,
+    "pre_existing_tests_still_green": true
+  },
+  "commits": [
+    "WO-017: universal openai_compatible provider + release 0.3.0 (config, providers, runner, compare, UI provider picker, example, docs, guard tests)",
+    "WO-017: release 0.3.0 (version bump + changelog + CI publish job)"
+  ],
+  "notes": [
+    "Fake HTTP only: provider tests use a localhost fake OpenAI-compatible server; no real model, no API keys, no deletions.",
+    "API key value never appears in config, traces, or provenance (verified by guard test test_key_value_never_leaks_into_provenance_or_trace and the end-to-end smoke).",
+    "dist/ and build/ are gitignored; no tracked deletions.",
+    "173 pre-existing tests still green; 8 new guard tests; total 181; coverage 84.01% (gate >=84% reached)."
+  ]
+}

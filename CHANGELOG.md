@@ -2,6 +2,32 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
+## [0.3.0] - 2026-12-30
+
+### Added
+- **OpenAI-compatible provider (`openai_compatible`)**: any OpenAI-compatible
+  chat-completions endpoint configured via `model.base_url`, `model.model_id`,
+  and `model.api_key_env` (env var NAME only — the key value is read from the
+  environment at request time and never written to config, traces, or
+  provenance). Sends the built-in tool schemas and parses tool calls from
+  `choices[0].message.tool_calls`, falling back to a plain-text final answer.
+- **Provider preflight (openai_compatible)**: `GET {base_url}/models` confirms
+  the endpoint is reachable and the named model exists before trial 1; failure
+  is a plain refusal with zero trials attempted.
+- **UI provider picker (plain English)**: variant builder lets you pick
+  Scripted (local deterministic fake), OpenAI-compatible (API:
+  `base_url` + `api_key_env`), or Ollama (local model, read-only in the
+  builder) in plain English, with `base_url` and `api_key_env` fields shown for
+  API providers.
+- **Example harness**: `examples/openai-compatible.json` (OpenAI-compatible).
+- **Guard tests**: `tests/test_openai_provider.py` with a local fake HTTP
+  server covering preflight success/failure, tool calling, final answers, and
+  that the API key value never leaks into traces/provenance.
+
+### Changed
+- Bumped package version to `0.3.0`.
+- `PROVIDERS` now includes `openai_compatible` alongside `scripted` and `ollama`.
+
 ## [0.2.1] - 2026-12-30
 
 ### Security / audit fixes (WO-016, F01-F11)
