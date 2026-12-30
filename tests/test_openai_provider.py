@@ -9,6 +9,7 @@ NAME (api_key_env) is recorded.
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -285,3 +286,155 @@ def test_next_invalid_json_raises_provider_error(monkeypatch):
             prov.next("context here")
     finally:
         server.shutdown()
+
+
+def test_next_temperature_seed_options(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    server, port, calls = _start_fake(expect_key=True)
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY",
+                                        temperature=0.7, seed=42)
+        resp = prov.next("context here")
+        assert resp.kind == "final"
+        assert resp.text == "done"
+        # both temperature and seed were mixed into the request options
+        post_calls = [c for c in calls if c[0] == "POST" and c[1] == "/chat/completions"]
+        assert post_calls, post_calls
+        body = json.loads(post_calls[0][3])
+        assert body["options"]["temperature"] == 0.7
+        assert body["options"]["seed"] == 42
+    finally:
+        server.shutdown()
+
+
+def test_next_tool_args_not_json_raises_provider_error(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    port = _free_port()
+    calls = []
+
+    class _BadArgsHandler(BaseHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+
+        def do_GET(self):
+            if self.path == "/models":
+                self._sj(200, {"data": [{"id": "gpt-4o-mini"}]})
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            if self.path == "/chat/completions":
+                body = b'{"choices": [{"message": {"role": "assistant", "tool_calls": [{"function": {"name": "read_file", "arguments": "not json"}}]}}]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def _sj(self, status, payload):
+            b = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), _BadArgsHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        with pytest.raises(ProviderError):
+            prov.next("context here")
+    finally:
+        server.shutdown()
+
+
+def test_next_empty_content_raises_provider_error(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    port = _free_port()
+    calls = []
+
+    class _EmptyHandler(BaseHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+
+        def do_GET(self):
+            if self.path == "/models":
+                self._sj(200, {"data": [{"id": "gpt-4o-mini"}]})
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            if self.path == "/chat/completions":
+                body = b'{"choices": [{"message": {"role": "assistant", "content": ""}}]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def _sj(self, status, payload):
+            b = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), _EmptyHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        with pytest.raises(ProviderError):
+            prov.next("context here")
+    finally:
+        server.shutdown()
+
+
+def test_next_retry_on_transient_failure(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    monkeypatch.setattr(time, "sleep", lambda *a: None)  # instant retries in tests
+    import urllib.error
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b'{"choices": [{"message": {"role": "assistant", "content": "ok"}}]}'
+
+    calls = {"n": 0}
+
+    def _fake_urlopen(req, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise urllib.error.URLError("connection reset")
+        return _FakeResp()
+
+    monkeypatch.setattr("harnesslab.providers.urllib.request.urlopen", _fake_urlopen)
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", "http://example.com/v1", "OPENAI_API_KEY",
+                                        max_retries=1)
+        resp = prov.next("context here")
+        assert resp.kind == "final"
+        assert resp.text == "ok"
+        assert calls["n"] == 2  # one failure + one success
+    finally:
+        monkeypatch.undo()
