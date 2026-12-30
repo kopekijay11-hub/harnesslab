@@ -1,8 +1,9 @@
 """Built-in sandbox-confined tools: read_file, write_file, list_dir,
 run_command, calculator. File-tool paths are confinement-checked by Sandbox.
-run_command uses argv allowlist only, no shell, timeout enforced, but is NOT an
-OS sandbox: allowlisted commands can still read host files via absolute paths or
-via in-sandbox scripts. python3 script path is confinement-checked.
+run_command uses argv allowlist only, no shell, timeout enforced. python3
+scripts run inside a bubblewrap OS sandbox (whole process tree confined to the
+sandbox plus read-only interpreter binds); non-python allowlisted commands get
+absolute/parent-escape argument rejection but are not a full OS sandbox.
 calculator uses safe AST evaluation, never eval().
 """
 
@@ -20,52 +21,103 @@ from .sandbox import Sandbox, SandboxError, PermissionEvent
 
 COMMAND_ALLOWLIST = ("ls", "cat", "echo", "python3")
 
-# Host-filesystem confinement for python3 scripts. The script itself runs in a
-# wrapper process whose open()/os.open() are confined to the sandbox root (and
-# the Python installation needed for imports). Anything that resolves outside
-# fails closed with PermissionError. This is not a full OS sandbox (no
-# seccomp/bubblewrap), but it closes the open()-based host-FS leakage path
-# (e.g. /etc/passwd, env) cited in WO015-F01.
-_PYTHON_CONFINEMENT_WRAPPER = r'''
-import os as _os, sys as _sys, builtins as _builtins, runpy as _runpy
-_ROOT = _os.path.realpath(_os.environ.get("HL_SANDBOX_ROOT", ""))
-if not _ROOT:
-    raise SystemExit("HL_SANDBOX_ROOT not set")
-_ALLOWED = [_ROOT] + [_os.path.realpath(p) for p in (_sys.prefix, _sys.exec_prefix) if p]
-def _inside(path):
+def _bwrap_bind_specs(resolved_binary: str) -> list[tuple[str, str]]:
+    """Read-only binds needed to execute the interpreter without exposing host data.
+
+    The sandbox root is mounted separately and read-write at /work; everything
+    else the interpreter needs (system libs, and a venv root if applicable) is
+    bound read-only. Arbitrary host paths such as /etc, /home, and /root are not
+    mounted, so subprocess/os.system/ctypes cannot reach them either.
+    """
+    specs: list[tuple[str, str]] = []
+    for src, dst in (("/usr", "/usr"), ("/bin", "/bin"), ("/sbin", "/sbin"),
+                    ("/lib", "/lib"), ("/lib64", "/lib64")):
+        if os.path.exists(src):
+            specs.append((src, dst))
+
+    def covered(path: str) -> bool:
+        resolved = os.path.realpath(path)
+        return any(
+            resolved == os.path.realpath(src) or resolved.startswith(os.path.realpath(src) + os.sep)
+            for src, _ in specs
+        )
+
+    if not covered(resolved_binary):
+        venv_root = os.path.dirname(os.path.dirname(resolved_binary))
+        if os.path.isfile(os.path.join(venv_root, "pyvenv.cfg")):
+            specs.append((venv_root, venv_root))
+        else:
+            specs.append((os.path.dirname(resolved_binary), os.path.dirname(resolved_binary)))
+    return specs
+
+
+def _run_python3_confined(sandbox: Sandbox, script: str, timeout: float) -> ToolResult:
+    """Run a python3 script under a bubblewrap OS sandbox.
+
+    The whole process tree (including subprocess/os.system/ctypes children) is
+    confined to the sandbox plus read-only interpreter binds. If bubblewrap is
+    unavailable we fail closed rather than run the script unconfined.
+    """
+    events: list[PermissionEvent] = []
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        return ToolResult(
+            ok=False, output="",
+            error=("python3 sandbox confinement requires bubblewrap (bwrap); "
+                   "refusing to run unconfined"),
+            permission_events=events,
+        )
+    resolved_binary = shutil.which("python3")
+    if resolved_binary is None:
+        return ToolResult(ok=False, output="", error="python3 not found", permission_events=events)
     try:
-        resolved = _os.path.realpath(path) if _os.path.isabs(path) else _os.path.realpath(_os.path.join(_ROOT, path))
-    except Exception:
-        return False
-    for _base in _ALLOWED:
-        if resolved == _base or resolved.startswith(_base + _os.sep):
-            return True
-    return False
-_real_open = _builtins.open
-_real_os_open = _os.open
-def _confined_open(path, *a, **k):
-    if not _inside(path):
-        raise PermissionError("path escapes sandbox: %r" % (path,))
-    return _real_open(path, *a, **k)
-def _confined_os_open(path, *a, **k):
-    if not _inside(path):
-        raise PermissionError("path escapes sandbox: %r" % (path,))
-    return _real_os_open(path, *a, **k)
-_builtins.open = _confined_open
-_os.open = _confined_os_open
-_script = _sys.argv[1] if len(_sys.argv) > 1 else None
-if not _script:
-    raise SystemExit("no script argument")
-_sys.argv[0] = _script
-try:
-    _runpy.run_path(_script, run_name="__main__")
-except SystemExit:
-    raise
-except Exception as exc:
-    import traceback as _tb
-    _tb.print_exc()
-    raise SystemExit(1)
-'''
+        script_abs = sandbox.resolve(script)
+    except SandboxError as exc:
+        events.append(_escape_event(str(exc)))
+        return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
+    script_rel = os.path.relpath(script_abs, sandbox.root)
+    if script_rel.startswith(".."):
+        return ToolResult(ok=False, output="", error="script escapes sandbox", permission_events=events)
+
+    cmd: list[str] = [
+        bwrap,
+        "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+        "--clearenv",
+        "--setenv", "PATH", "/usr/bin:/bin",
+        "--setenv", "HOME", "/tmp",
+        "--setenv", "TMPDIR", "/tmp",
+        "--setenv", "LANG", "C.UTF-8",
+        "--setenv", "LC_ALL", "C.UTF-8",
+    ]
+    pythonpath = os.environ.get("PYTHONPATH")
+    if pythonpath:
+        cmd += ["--setenv", "PYTHONPATH", pythonpath]
+    for src, dst in _bwrap_bind_specs(resolved_binary):
+        cmd += ["--ro-bind", src, dst]
+    cmd += [
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        "--chdir", "/work", "--bind", sandbox.root, "/work",
+        resolved_binary, "/work/" + script_rel,
+    ]
+    run_env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "TMPDIR": "/tmp",
+               "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+    if pythonpath:
+        run_env["PYTHONPATH"] = pythonpath
+    try:
+        proc = subprocess.run(cmd, cwd=sandbox.root, env=run_env,
+                              capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        return ToolResult(ok=False, output=exc.stdout or "",
+                          error=f"command timed out after {timeout}s",
+                          permission_events=events)
+    except OSError as exc:
+        return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
+    output = proc.stdout
+    if proc.stderr:
+        output = output + ("\n" if output else "") + proc.stderr
+    return ToolResult(ok=(proc.returncode == 0), output=output,
+                     error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
+                     permission_events=events)
 
 
 @dataclass
@@ -157,7 +209,8 @@ def run_command(sandbox: Sandbox, argv: list[str], timeout: float) -> ToolResult
     if resolved_binary is None:
         return ToolResult(ok=False, output="", error=f"command not found: {binary}", permission_events=events)
     # Containment hardening: reject obvious absolute/parent-escape path args.
-    # This is not OS sandboxing; in-sandbox scripts can still access host paths.
+    # python3 additionally runs under a bubblewrap OS sandbox (whole process
+    # tree); other allowlisted commands are argv-guarded but not OS-sandboxed.
     for arg in argv[1:]:
         if os.path.isabs(arg):
             return ToolResult(ok=False, output="", error=f"absolute path argument not allowed: {arg}",
@@ -180,27 +233,10 @@ def run_command(sandbox: Sandbox, argv: list[str], timeout: float) -> ToolResult
         except SandboxError as exc:
             events.append(_escape_event(str(exc)))
             return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
-        # Fail-closed host-FS confinement: run the script in a wrapper whose
-        # open()/os.open() reject anything outside the sandbox root (and the
-        # Python installation needed for imports).
-        wrapper = _PYTHON_CONFINEMENT_WRAPPER
-        run_env = dict(os.environ)
-        run_env["HL_SANDBOX_ROOT"] = sandbox.root
-        try:
-            proc = subprocess.run(["python3", "-", script], cwd=sandbox.root,
-                                  input=wrapper, env=run_env, capture_output=True,
-                                  text=True, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            return ToolResult(ok=False, output=exc.stdout or "", error=f"command timed out after {timeout}s",
-                              permission_events=events)
-        except OSError as exc:
-            return ToolResult(ok=False, output="", error=str(exc), permission_events=events)
-        output = proc.stdout
-        if proc.stderr:
-            output = output + ("\n" if output else "") + proc.stderr
-        return ToolResult(ok=(proc.returncode == 0), output=output,
-                          error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
-                          permission_events=events)
+        # Whole-process-tree OS confinement (bubblewrap) for python3: the script
+        # and any children cannot read host paths (WO020-F01). Fail closed when
+        # bwrap is unavailable instead of running unconfined.
+        return _run_python3_confined(sandbox, script, timeout)
 
     try:
         proc = subprocess.run(args, cwd=sandbox.root, capture_output=True, text=True, timeout=timeout)

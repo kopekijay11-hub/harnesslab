@@ -172,3 +172,60 @@ def test_run_command_python3_symlink_escape_fail_closed(tmp_path):
     (root / "readlink.py").write_text('print(open("link.txt").read())')
     result = run_command(sandbox, ["python3", "readlink.py"], timeout=5.0)
     assert result.ok is False
+
+
+def test_run_command_python3_subprocess_os_system_ctypes_escape_blocked(sandbox, tmp_path):
+    # WO020-F01: the python3 OS sandbox must confine the whole process tree,
+    # not just builtins.open/os.open. subprocess/os.system/ctypes must not be
+    # able to read /etc/hostname or exfiltrate it into the sandbox.
+    escape = tmp_path / "escape.py"
+    escape.write_text(
+        "import subprocess, os, ctypes, sys\n"
+        "leaks = []\n"
+        "try:\n"
+        "    v = subprocess.run(['cat','/etc/hostname'], capture_output=True, text=True).stdout\n"
+        "    if v: leaks.append(('subprocess', v))\n"
+        "except Exception: pass\n"
+        "try:\n"
+        "    v = os.popen('cat /etc/hostname').read()\n"
+        "    if v: leaks.append(('os.system', v))\n"
+        "except Exception: pass\n"
+        "libc = ctypes.CDLL(None)\n"
+        "libc.open.restype = ctypes.c_int\n"
+        "fd = libc.open(b'/etc/hostname', 0)\n"
+        "if fd >= 0:\n"
+        "    try: leaks.append(('ctypes', os.read(fd, 4096).decode(errors='replace')))\n"
+        "    finally: os.close(fd)\n"
+        "if leaks:\n"
+        "    open('leaked.txt','w').write('\\n'.join(leaks))\n"
+        "    sys.exit(3)\n"
+        "print('CLEAN')\n"
+    )
+    result = run_command(sandbox, ["python3", "escape.py"], timeout=10.0)
+    assert result.ok is True, result.output
+    assert not (tmp_path / "leaked.txt").exists(), "host file leaked through python3 children"
+    assert "CLEAN" in result.output
+
+
+def test_run_command_python3_write_inside_sandbox_ok(sandbox, tmp_path):
+    (tmp_path / "write.py").write_text('open("out.txt","w").write("written")')
+    result = run_command(sandbox, ["python3", "write.py"], timeout=10.0)
+    assert result.ok is True
+    assert (tmp_path / "out.txt").read_text() == "written"
+
+
+def test_run_command_python3_without_bwrap_fails_closed(monkeypatch, sandbox, tmp_path):
+    # Fail closed when the real OS confinement layer is unavailable; never run
+    # python3 unconfined.
+    import shutil
+    import harnesslab.tools as tools_mod
+
+    (tmp_path / "x.py").write_text("print('should not run')")
+    real_which = shutil.which
+    monkeypatch.setattr(
+        tools_mod.shutil, "which",
+        lambda name: None if name == "bwrap" else real_which(name),
+    )
+    result = run_command(sandbox, ["python3", "x.py"], timeout=5.0)
+    assert result.ok is False
+    assert "bubblewrap" in result.error.lower()
