@@ -1,5 +1,8 @@
 .venv/
 runs/
+dist/
+build/
+*.egg-info/
 __pycache__/
 *.pyc
 .pyre_cache

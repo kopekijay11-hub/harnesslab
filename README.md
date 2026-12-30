@@ -62,25 +62,52 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   beside the rate, never inside it.
 - Local git only; no remote, no push until Joshua says otherwise.
 
-## Quickstart
+## Install and Quickstart
+
+HarnessLab has **zero runtime dependencies** outside the Python standard library (Python 3.10+).
+
+### Option 1: Install from a built wheel (clean environment)
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install dist/harnesslab-0.1.0-py3-none-any.whl
+.venv/bin/harnesslab --help
+```
+
+### Option 2: Editable development install (from a local checkout)
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install --no-build-isolation -e ".[dev]"
+```
+
+(`--no-build-isolation` lets `pip` use your local `setuptools` without hitting the network.)
+
+### Quickstart (scripted smoke, no model required)
 
 From the project root:
 
-```
-python3 -m venv .venv
-.venv/bin/pip install --no-build-isolation -e . pytest
+```bash
 .venv/bin/harnesslab compare examples/bare.json examples/guarded.json tasks/starter
 ```
 
-`pip` may need `--no-build-isolation` if it cannot fetch the build backend.
-The compare command above runs end-to-end with the scripted provider on
-`examples/bare.json` vs `examples/guarded.json` over `tasks/starter` and
-produces `runs/<timestamp>-compare/comparison.md` (and `.json`).
+This runs both example harnesses with the deterministic `scripted` provider
+over the 12 starter tasks and writes `runs/<timestamp>-compare/comparison.md`
+(and `.json`).
 
 Verdict line produced by that command:
 
 ```
 guarded v1.0.0 passed 12/12 measured (0 unmeasured); bare v1.0.0 passed 12/12 measured (0 unmeasured). guarded v1.0.0 fixed 0 task(s), broke 0 task(s).
+```
+
+Other handy commands:
+
+```bash
+.venv/bin/harnesslab --help                                         # list all commands
+.venv/bin/harnesslab ui                                             # open local web UI
+.venv/bin/harnesslab report runs/<timestamp>-compare                # generate one-page report.md / report.html
+.venv/bin/harnesslab import-tasks examples/customer-tasks-sample.csv --out tasks/imported --dry-run
 ```
 
 Both harnesses pass 12 of 12 measured tasks. `t11-budget-exhaustion` is now

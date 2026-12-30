@@ -1,0 +1,12 @@
+include README.md
+include HARNESSLAB-SPEC.md
+include pyproject.toml
+recursive-include examples *.json *.csv
+recursive-include tasks/starter *.json
+recursive-include tests *.py
+prune runs
+prune .venv
+prune dist
+prune build
+prune harnesslab-wo004-session2-4436701
+global-exclude __pycache__ *.py[cod] .DS_Store

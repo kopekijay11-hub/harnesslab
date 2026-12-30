@@ -6,11 +6,34 @@ build-backend = "setuptools.build_meta"
 name = "harnesslab"
 version = "0.1.0"
 description = "Local workbench for harness engineering: define a harness, run tasks through it, compare versions."
-requires-python = ">=3.10"
 readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+authors = [
+    { name = "Joshua Normandin", email = "kopekijay11@gmail.com" },
+]
+keywords = ["llm", "agents", "harness", "evaluation", "benchmarking", "workbench"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "build>=1.0"]
 
 [project.scripts]
 harnesslab = "harnesslab.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "src"]

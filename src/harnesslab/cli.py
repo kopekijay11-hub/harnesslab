@@ -11,6 +11,7 @@ import os
 import secrets
 import sys
 
+from . import __version__
 from .capture import CaptureError
 from .compare import compare
 from .config import ValidationError
@@ -41,19 +42,32 @@ def _compare_verdict_line(report_dir: str) -> str:
     return report["verdict_line"]
 
 
+def _print_usage(stream=None) -> None:
+    if stream is None:
+        stream = sys.stdout
+    print("usage: harnesslab run <harness.json> <taskset_dir>", file=stream)
+    print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=stream)
+    print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=stream)
+    print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=stream)
+    print("       harnesslab import-tasks <file> --out <taskset_dir> [--format csv|json|markdown] [--dry-run]", file=stream)
+    print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=stream)
+    print("       harnesslab report <run_dir> [--bar N] [--flip-bar N]", file=stream)
+    print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=stream)
+    print("       harnesslab --help | -h | --version | -V", file=stream)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        print("usage: harnesslab run <harness.json> <taskset_dir>", file=sys.stderr)
-        print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
-        print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
-        print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
-        print("       harnesslab import-tasks <file> --out <taskset_dir> [--format csv|json|markdown] [--dry-run]", file=sys.stderr)
-        print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=sys.stderr)
-        print("       harnesslab report <run_dir> [--bar N] [--flip-bar N]", file=sys.stderr)
-        print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
+        _print_usage(sys.stderr)
         return 2
     command = argv[0]
+    if command in ("--help", "-h"):
+        _print_usage(sys.stdout)
+        return 0
+    if command in ("--version", "-V"):
+        print(f"harnesslab {__version__}")
+        return 0
     try:
         if command == "run":
             if len(argv) != 3:
