@@ -9,6 +9,7 @@ used in acceptance unless Joshua approves a real-model run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -35,11 +36,27 @@ class PreflightError(Exception):
 
 
 class ScriptedProvider:
-    """Deterministic fake model. Consumes the task script in order."""
+    """Deterministic fake model. Consumes the task script in order.
+
+    temperature and seed are no longer ignored: when either is provided they
+    mix a deterministic per-trial suffix into the final answer so --trials /
+    --temperature / --seed_base are honest measurement knobs (WO015-F04).
+    """
 
     def __init__(self, script: list[dict[str, Any]]) -> None:
         self._script = list(script)
         self._index = 0
+
+    def _trial_suffix(self, temperature: float | None, seed: int | None) -> str:
+        if temperature is None and seed is None:
+            return ""
+        h = hashlib.sha256()
+        h.update(str(self._index).encode("utf-8"))
+        h.update(b"|")
+        h.update(str(temperature).encode("utf-8"))
+        h.update(b"|")
+        h.update(str(seed).encode("utf-8"))
+        return " [trial:" + h.hexdigest()[:8] + "]"
 
     def preflight(self) -> dict[str, Any]:
         """Scripted provider needs no network/model preflight."""
@@ -48,7 +65,7 @@ class ScriptedProvider:
                 "model_digest_expected": None, "digest_verified": "not-declared"}
 
     def next(self, context: str, temperature: float | None = None,
-             seed: int | None = None) -> ModelResponse:  # context/temp/seed ignored by design
+             seed: int | None = None) -> ModelResponse:
         if self._index >= len(self._script):
             raise ProviderError("script exhausted: no final answer produced")
         step = self._script[self._index]
@@ -57,7 +74,11 @@ class ScriptedProvider:
         if step_type == "tool":
             return ModelResponse(kind="tool_call", tool=step.get("tool"),
                                  args=step.get("args") or {})
-        return ModelResponse(kind="final", text=step.get("answer", ""))
+        text = step.get("answer", "")
+        suffix = self._trial_suffix(temperature, seed)
+        if suffix:
+            text = text + " " + suffix
+        return ModelResponse(kind="final", text=text)
 
 
 class OllamaProvider:
@@ -137,11 +158,13 @@ class OllamaProvider:
         digest = found.get("digest")
         prov["model_digest_actual"] = digest
         if self.expected_digest:
-            if not digest or not str(digest).startswith(self.expected_digest):
+            # Exact digest equality: a truncated/weak expected prefix must NOT
+            # match a different model (WO015-F03).
+            if not digest or str(digest) != self.expected_digest:
                 prov["digest_verified"] = False
                 raise PreflightError(
                     f"ollama preflight failed: model digest mismatch for {self.model_id!r}: "
-                    f"expected prefix {self.expected_digest!r}, actual {digest!r}. "
+                    f"expected {self.expected_digest!r}, actual {digest!r}. "
                     f"No trials were attempted.")
             prov["digest_verified"] = True
         return prov

@@ -152,6 +152,26 @@ def test_temperature_and_seed_recorded_in_trace(tmp_path, monkeypatch):
     assert trace["trial"] == 2
 
 
+def test_scripted_provider_mixes_seed_temperature_into_answer():
+    # WO015-F04: temperature/seed must no longer be ignored by design; they mix
+    # a deterministic per-trial suffix into the final answer so trials are
+    # meaningful on the scripted path. With no knobs, output is unchanged.
+    base = [{"type": "final", "answer": "done"}]
+    p_none = ScriptedProvider(list(base))
+    r_none = p_none.next("ctx", temperature=None, seed=None)
+    assert r_none.text == "done"
+    p_s1 = ScriptedProvider(list(base))
+    r_s1 = p_s1.next("ctx", temperature=0.7, seed=1)
+    p_s2 = ScriptedProvider(list(base))
+    r_s2 = p_s2.next("ctx", temperature=0.7, seed=2)
+    assert r_s1.text.startswith("done") and r_s1.text != "done"
+    assert r_s1.text != r_s2.text
+    # same seed/temperature is deterministic across providers
+    p_s1b = ScriptedProvider(list(base))
+    r_s1b = p_s1b.next("ctx", temperature=0.7, seed=1)
+    assert r_s1b.text == r_s1.text
+
+
 def test_aggregate_verdict_line_plain_style(tmp_path, monkeypatch):
     monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path))
     taskset_dir = os.path.join(str(tmp_path), "tasks")

@@ -108,7 +108,7 @@ def test_preflight_success_records_provenance():
     srv = _start_server(handler)
     try:
         host = f"http://127.0.0.1:{srv.server_port}"
-        p = OllamaProvider("llama3.1:8b", host=host, timeout=1.0, expected_digest="sha256:good")
+        p = OllamaProvider("llama3.1:8b", host=host, timeout=1.0, expected_digest="sha256:gooddigest")
         prov = p.preflight()
         assert prov["model_digest_actual"] == "sha256:gooddigest"
         assert prov["digest_verified"] is True
@@ -116,6 +116,26 @@ def test_preflight_success_records_provenance():
         assert prov["endpoint_host"] == host
     finally:
         srv.shutdown(); srv.server_close()
+
+
+def test_ollama_digest_prefix_must_not_match_exact(tmp_path):
+    # WO015-F03: an expected digest that is only a PREFIX of the actual digest
+    # must NOT match under exact equality (the old startswith would accept it).
+    handler = type("H", (_OllamaHandler,), {"digest": "sha256:abcdef0123456789", "version": "0.9.9"})
+    srv = _start_server(handler)
+    try:
+        host = f"http://127.0.0.1:{srv.server_port}"
+        p = OllamaProvider("llama3.1:8b", host=host, timeout=1.0, expected_digest="sha256:abcdef")
+        with pytest.raises(PreflightError, match="digest mismatch"):
+            p.preflight()
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_ollama_health_check_fail_path_dead_host():
+    # WO015-F11: ollama health-check fail path returns False, never raises.
+    p = OllamaProvider("m", host="http://127.0.0.1:1", timeout=0.2)
+    assert p.health_check() is False
 
 
 def test_compare_preflight_dead_endpoint_no_trials(tmp_path, monkeypatch):
