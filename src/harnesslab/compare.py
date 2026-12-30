@@ -358,7 +358,8 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             resume_dir: str | None = None, venue: str = "local",
             session_id: str | None = None, num_ctx: int | None = None,
             run_label: str | None = None,
-            output_dir: str | None = None) -> str:
+            output_dir: str | None = None,
+            calibration: dict[str, Any] | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
 
@@ -460,7 +461,8 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
 
     report = _build_report(harness_a, harness_b, harness_a_path, harness_b_path,
                            taskset_dir, results_a, results_b, trials, temperature, seed_base,
-                           prov_a, prov_b, abort_a, abort_b, report_dir=report_dir)
+                           prov_a, prov_b, abort_a, abort_b, report_dir=report_dir,
+                           calibration=calibration)
     report["report_dir"] = report_dir
     _atomic_write_json(os.path.join(report_dir, "comparison.json"), report)
     _write_compare_md(report_dir, report, harness_a, harness_b, taskset_dir, trials, temperature, seed_base)
@@ -489,7 +491,8 @@ def _collect_results_from_traces(run_dir: str, tasks: list, trials: int) -> list
 
 def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_dir,
                   results_a, results_b, trials, temperature, seed_base, prov_a, prov_b,
-                  abort_a, abort_b, *, report_dir: str | None = None) -> dict[str, Any]:
+                  abort_a, abort_b, *, report_dir: str | None = None,
+                  calibration: dict[str, Any] | None = None) -> dict[str, Any]:
     # Authoritative source: traces on disk when available (reconciles partial/abort runs).
     tasks = load_task_set(taskset_dir)
     if report_dir is not None:
@@ -555,12 +558,26 @@ def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_
     name_a = f"{harness_a.name} v{harness_a.version}"
     name_b = f"{harness_b.name} v{harness_b.version}"
     abort_reason = abort_a or abort_b
+    # WO015-F07: fixed/broke are pass-count deltas across trials, not a
+    # statistical significance or equivalence claim. Surface an explicit note
+    # (and the A/A calibration FPR when calibration data is provided).
+    fpr = None
+    if isinstance(calibration, dict):
+        agg = calibration.get("aggregate")
+        if isinstance(agg, dict) and "fpr" in agg:
+            fpr = agg["fpr"]
+    stat_parts = ["fixed/broke are pass-count deltas across trials; "
+                  "no statistical significance or equivalence claim."]
+    if fpr is not None:
+        stat_parts.insert(0, f"A/A calibration false-positive rate: {fpr}%.")
+    statistical_note = " ".join(stat_parts)
     verdict_line = (
         f"{name_b} passed {stats_b['passed']}/{stats_b['measured']} measured "
         f"({stats_b['unmeasured']} unmeasured, {stats_b['not_attempted']} not attempted); "
         f"{name_a} passed {stats_a['passed']}/{stats_a['measured']} measured "
         f"({stats_a['unmeasured']} unmeasured, {stats_a['not_attempted']} not attempted). "
-        f"{name_b} fixed {fixed} task(s), broke {broke} task(s)."
+        f"{name_b} fixed {fixed} task(s), broke {broke} task(s). "
+        f"{statistical_note}"
     )
     if abort_reason:
         verdict_line = f"ABORTED: {abort_reason} " + verdict_line
@@ -578,6 +595,7 @@ def _build_report(harness_a, harness_b, harness_a_path, harness_b_path, taskset_
                       "path": harness_b_path},
         "taskset": taskset_dir,
         "verdict_line": verdict_line,
+        "statistical_note": statistical_note,
         "a": stats_a,
         "b": stats_b,
         "fixed": fixed,

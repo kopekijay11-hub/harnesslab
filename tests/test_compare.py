@@ -13,6 +13,7 @@ import pytest
 import harnesslab.compare as compare_mod
 from harnesslab.config import parse_harness, parse_task
 from harnesslab.compare import compare
+from harnesslab.providers import PreflightError
 
 
 def _write_task(taskset_dir, task_id, script, checks=None, write_approvals=None):
@@ -135,3 +136,50 @@ def test_compare_flip_table_records_fixed_and_broke(tmp_path, monkeypatch):
     assert row["a_verdict"] == "FAIL"
     assert row["b_verdict"] == "PASS"
     assert row["a_stop_reason"] == "budget exhausted: max_steps exceeded"
+
+
+def test_compare_surfaces_statistical_note(tmp_path, monkeypatch):
+    # WO015-F07: fixed/broke are pass-count deltas, not a significance claim.
+    monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path))
+    taskset_dir = os.path.join(str(tmp_path), "tasks")
+    os.makedirs(taskset_dir)
+    _write_task(taskset_dir, "t1", [{"type": "final", "answer": "done"}])
+    ha_path = os.path.join(str(tmp_path), "a.json")
+    hb_path = os.path.join(str(tmp_path), "b.json")
+    with open(ha_path, "w") as fh:
+        json.dump(_harness("bare", False), fh)
+    with open(hb_path, "w") as fh:
+        json.dump(_harness("guarded", True), fh)
+
+    report_dir = compare(ha_path, hb_path, taskset_dir)
+    with open(os.path.join(report_dir, "comparison.json")) as fh:
+        report = json.load(fh)
+    assert "statistical_note" in report
+    assert "no statistical significance" in report["verdict_line"]
+
+    # A/A calibration FPR is surfaced alongside the verdict when provided.
+    cal_report_dir = compare(ha_path, hb_path, taskset_dir,
+                             calibration={"aggregate": {"fpr": 5.0}})
+    with open(os.path.join(cal_report_dir, "comparison.json")) as fh:
+        cal_report = json.load(fh)
+    assert "false-positive rate" in cal_report["statistical_note"]
+    assert "5.0%" in cal_report["verdict_line"]
+
+
+def test_compare_resume_identity_mismatch_rejected(tmp_path, monkeypatch):
+    # WO015-F11: resume identity mismatch is rejected before any trial.
+    monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path))
+    taskset_dir = os.path.join(str(tmp_path), "tasks")
+    os.makedirs(taskset_dir)
+    _write_task(taskset_dir, "t1", [{"type": "final", "answer": "done"}])
+    ha_path = os.path.join(str(tmp_path), "a.json")
+    hb_path = os.path.join(str(tmp_path), "b.json")
+    with open(ha_path, "w") as fh:
+        json.dump(_harness("bare", False), fh)
+    with open(hb_path, "w") as fh:
+        json.dump(_harness("guarded", True), fh)
+
+    report_dir = compare(ha_path, hb_path, taskset_dir, trials=1)
+    assert os.path.isfile(os.path.join(report_dir, "checkpoint.json"))
+    with pytest.raises(PreflightError, match="identity mismatch"):
+        compare(ha_path, hb_path, taskset_dir, trials=2, resume_dir=report_dir)
