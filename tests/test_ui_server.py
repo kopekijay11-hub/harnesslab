@@ -401,6 +401,14 @@ def test_trace_and_capture_endpoints(tmp_path, monkeypatch):
     assert "deduped" in result.get("plain_english", "").lower()
 
 
+def test_ui_project_root_anchored_to_source_tree():
+    # WO015-F10: project_root() anchors to the source tree (examples/ + tasks/)
+    # rather than the launch cwd.
+    root = ui_mod.project_root()
+    assert os.path.isdir(os.path.join(root, "examples"))
+    assert os.path.isdir(os.path.join(root, "tasks"))
+
+
 def test_nonlocal_host_refused_without_allow_remote(monkeypatch, tmp_path):
     monkeypatch.setattr(runner_mod, "RESULTS_DIR", str(tmp_path / "runs"))
     monkeypatch.setattr(compare_mod, "RESULTS_DIR", str(tmp_path / "runs"))

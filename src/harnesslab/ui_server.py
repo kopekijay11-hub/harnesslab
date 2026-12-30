@@ -38,6 +38,19 @@ def _now_iso() -> str:
 
 
 def project_root() -> str:
+    """Anchor to the source tree (the directory holding examples/ and tasks/)
+    rather than the launch cwd, so variant/import/run placement is predictable
+    regardless of where the UI is launched (WO015-F10). Falls back to cwd when
+    the source-tree layout is not present (e.g. an installed wheel)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cursor = here
+    for _ in range(6):
+        if os.path.isdir(os.path.join(cursor, "examples")) and os.path.isdir(os.path.join(cursor, "tasks")):
+            return cursor
+        parent = os.path.dirname(cursor)
+        if parent == cursor:
+            break
+        cursor = parent
     return os.path.abspath(os.path.curdir)
 
 
@@ -819,7 +832,6 @@ PAGE_HTML = """<!DOCTYPE html>
   })();
 
   function api(path, method, body) {
-    var url = path + (path.indexOf("?") === -1 ? "?" : "&") + "token=" + encodeURIComponent(token);
     var init = { method: method, headers: { "X-HarnessLab-Token": token } };
     if (body) { init.body = JSON.stringify(body); init.headers["Content-Type"] = "application/json"; }
     return fetch(url, init).then(function (resp) {
