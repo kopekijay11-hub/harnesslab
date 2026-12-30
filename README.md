@@ -89,7 +89,7 @@ After building with `python -m build` (or downloading a release wheel):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install dist/harnesslab_workbench-0.1.0-py3-none-any.whl
+.venv/bin/pip install dist/harnesslab_workbench-0.2.0-py3-none-any.whl
 .venv/bin/harnesslab --help
 ```
 
