@@ -438,3 +438,75 @@ def test_next_retry_on_transient_failure(monkeypatch):
         assert calls["n"] == 2  # one failure + one success
     finally:
         monkeypatch.undo()
+
+
+def test_next_retry_exhaustion_raises_provider_error(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    import urllib.error
+
+    def _fake_urlopen(req, timeout=None):
+        raise urllib.error.URLError("connection reset")
+
+    monkeypatch.setattr("harnesslab.providers.urllib.request.urlopen", _fake_urlopen)
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", "http://example.com/v1",
+                                        "OPENAI_API_KEY", max_retries=0)
+        with pytest.raises(ProviderError):
+            prov.next("context here")
+    finally:
+        monkeypatch.undo()
+
+
+def test_next_tool_args_already_dict(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    port = _free_port()
+
+    class _DictArgsHandler(BaseHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+
+        def do_GET(self):
+            if self.path == "/models":
+                self._sj(200, {"data": [{"id": "gpt-4o-mini"}]})
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            if self.path == "/chat/completions":
+                import json as _json
+                body = _json.dumps({"choices": [{"message": {
+                    "role": "assistant",
+                    "tool_calls": [{"function": {"name": "read_file",
+                                          "arguments": {"path": "notes/value.txt"}}}]}}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def _sj(self, status, payload):
+            b = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), _DictArgsHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        resp = prov.next("context here")
+        assert resp.kind == "tool_call"
+        assert resp.tool == "read_file"
+        assert resp.args == {"path": "notes/value.txt"}
+    finally:
+        server.shutdown()
