@@ -1,5 +1,13 @@
 # HarnessLab
 
+[![CI](https://github.com/kopekijay11-hub/harnesslab/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/harnesslab/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/harnesslab-workbench)](https://pypi.org/project/harnesslab-workbench/)
+[![Python versions](https://img.shields.io/pypi/pyversions/harnesslab-workbench)](https://pypi.org/project/harnesslab-workbench/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/kopekijay11-hub/harnesslab/blob/main/LICENSE)
+
+- **Repository:** https://github.com/kopekijay11-hub/harnesslab
+- **PyPI:** https://pypi.org/project/harnesslab-workbench/
+
 Local workbench for harness engineering: define a harness in plain config
 (instructions, tools, permissions, budgets, sensors), run a task set through it
 in a per-task sandbox, write JSON traces, and compare two harness versions on the
@@ -66,7 +74,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
 
 HarnessLab has **zero runtime dependencies** outside the Python standard library (Python 3.10+).
 
-### Option 1: Install from PyPI
+### Option 1: Install from [PyPI](https://pypi.org/project/harnesslab-workbench/)
 
 ```bash
 pip install harnesslab-workbench
