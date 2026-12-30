@@ -1,0 +1,161 @@
+{
+  "work_order": "WO-016",
+  "title": "Audit fixes F01-F11 + release 0.2.1",
+  "operator_approved": "2026-12-30",
+  "base_commit": "c5612b6",
+  "base_state": "origin/main clean, 159 tests passing",
+  "premise": "origin/main c5612b6 clean, 159 tests STOP mismatch (no pre-existing failures)",
+  "constraints": {
+    "no_model_changes": true,
+    "no_deletions_except_dist_prune": true,
+    "dist_prune_exact_list": [
+      "dist/harnesslab-0.1.0-py3-none-any.whl",
+      "dist/harnesslab-0.1.0.tar.gz",
+      "dist/harnesslab_workbench-0.1.0-py3-none-any.whl",
+      "dist/harnesslab_workbench-0.1.0.tar.gz",
+      "dist/harnesslab_workbench-0.2.0-py3-none-any.whl",
+      "dist/harnesslab_workbench-0.2.0.tar.gz"
+    ],
+    "dist_after_prune": [
+      "dist/harnesslab_workbench-0.2.1-py3-none-any.whl",
+      "dist/harnesslab_workbench-0.2.1.tar.gz"
+    ]
+  },
+  "fixes": [
+    {
+      "id": "F01",
+      "title": "sandbox run_command python3 host-FS confinement fail-closed",
+      "status": "fixed",
+      "files": ["src/harnesslab/tools.py"],
+      "commit": "19208d8",
+      "guard_test": "tests/test_tools.py (host-path read, in-sandbox read, symlink escape)",
+      "behavior": "python3 scripts run in a wrapper whose open()/os.open() reject anything resolving outside sandbox.root (plus the Python install needed for imports). /etc/hostname and symlink-escape reads fail closed; in-sandbox reads and stdlib imports still work."
+    },
+    {
+      "id": "F02",
+      "title": "amend non-destructive default",
+      "status": "fixed",
+      "files": ["src/harnesslab/study.py"],
+      "commit": "eeb3281",
+      "guard_test": "tests/test_study.py (default leaves original untouched + writes amended-configs; --amend-in-place overwrites after .source.bak backup)",
+      "behavior": "amended configs written to study_root/amended-configs by default; original config untouched unless explicit --amend-in-place, which backs up the original (.source.bak) before overwriting."
+    },
+    {
+      "id": "F03",
+      "title": "digest exact match",
+      "status": "fixed",
+      "files": ["src/harnesslab/providers.py", "src/harnesslab/study.py"],
+      "commit": "abc742a",
+      "guard_test": "tests/test_reliability.py (prefix must not match; exact match ok; health-check fail path)",
+      "behavior": "model digest verification uses exact equality instead of startswith prefix match in OllamaProvider.preflight and the study digest gate."
+    },
+    {
+      "id": "F04",
+      "title": "scripted temp/seed honesty",
+      "status": "fixed",
+      "files": ["src/harnesslab/providers.py"],
+      "commit": "abc742a",
+      "guard_test": "tests/test_trials.py (per-seed variance, deterministic, unchanged with no knobs)",
+      "behavior": "ScriptedProvider mixes temperature/seed into a deterministic per-trial suffix so --trials/--temperature/--seed_base are honest measurement knobs on the scripted path."
+    },
+    {
+      "id": "F05",
+      "title": "scripted temp/seed honesty - setup_files write gate",
+      "status": "fixed",
+      "files": ["src/harnesslab/runner.py"],
+      "commit": "2d94f37",
+      "guard_test": "tests/test_runner.py (setup_files not written when allow_write=False -> file_exists fails; written when allow_write=True)",
+      "behavior": "task setup_files mediated through write_file/permission gate instead of bypassing with open()."
+    },
+    {
+      "id": "F06",
+      "title": "UI bearer token out of fetch query strings",
+      "status": "fixed",
+      "files": ["src/harnesslab/ui_server.py"],
+      "commit": "e9027ce",
+      "guard_test": "tests/test_ui_server.py (project_root anchor)",
+      "behavior": "JS api() fetch helper no longer appends ?token= to fetch URLs; X-HarnessLab-Token header carries the token. Server still prefers header and accepts query for backward compatibility."
+    },
+    {
+      "id": "F07",
+      "title": "compare statistical note + A/A calibration FPR",
+      "status": "fixed",
+      "files": ["src/harnesslab/compare.py"],
+      "commit": "0e6d11b",
+      "guard_test": "tests/test_compare.py (statistical_note field + FPR surfaced)",
+      "behavior": "verdicts carry an explicit no-statistical-significance/equivalence-claim note; A/A calibration false-positive rate surfaced alongside the verdict when calibration data provided."
+    },
+    {
+      "id": "F08",
+      "title": "dist prune to current harnesslab-workbench artifacts",
+      "status": "fixed",
+      "files": ["dist/ (filesystem only, gitignored)"],
+      "commit": "444f980 (release commit, dist not tracked)",
+      "guard_test": "n/a (filesystem hygiene)",
+      "behavior": "dist/ pruned to exactly the six stale artifacts above, then rebuilt with only harnesslab_workbench-0.2.1 wheel + sdist."
+    },
+    {
+      "id": "F09",
+      "title": "report explicit --calibration, no silent auto-blend",
+      "status": "fixed",
+      "files": ["src/harnesslab/report.py"],
+      "commit": "2d94f37",
+      "guard_test": "tests/test_wo013_calibrate.py (calibration.json in dir not blended without flag; explicit flag blends)",
+      "behavior": "calibration blended only via explicit --calibration flag (str path or dict); no silent auto-discovery of calibration.json."
+    },
+    {
+      "id": "F10",
+      "title": "UI project_root anchored to source tree",
+      "status": "fixed",
+      "files": ["src/harnesslab/ui_server.py"],
+      "commit": "e9027ce",
+      "guard_test": "tests/test_ui_server.py (project_root returns source tree with examples/ + tasks/)",
+      "behavior": "project_root() anchored to source tree rather than launch cwd; falls back to cwd when source layout absent (installed wheel)."
+    },
+    {
+      "id": "F11",
+      "title": "coverage gate + targeted tests for unasserted branches",
+      "status": "fixed",
+      "files": ["pyproject.toml", "src/harnesslab/compare.py", "tests/test_compare.py", "tests/test_reliability.py"],
+      "commit": "0e6d11b",
+      "guard_test": "coverage fail-under >=84% in pytest addopts; ollama health-check fail path; resume identity mismatch rejection",
+      "behavior": "pytest addopts --cov=harnesslab --cov-fail-under=84; targeted tests for previously unasserted branches."
+    }
+  ],
+  "release": {
+    "version": "0.2.1",
+    "tag": "v0.2.1",
+    "branch": "main",
+    "pushed": true,
+    "ci": "triggered on push + tag (GitHub Actions .github/workflows/ci.yml runs pytest)",
+    "changelog": "CHANGELOG.md updated with 0.2.1 entry listing F01-F11",
+    "pyproject_version": "0.2.1",
+    "package_version": "0.2.1",
+    "pypi_upload": "not performed - no scoped token / twine credentials available in this environment; dist/ wheel+sdist staged and ready for `twine upload dist/*` with the release scoped token",
+    "smoke_test": "passed - clean venv installed harnesslab_workbench-0.2.1 wheel, `harnesslab --version` -> 0.2.1, end-to-end scripted compare ran with new statistical note"
+  },
+  "verification": {
+    "tests_passed": 173,
+    "baseline_tests": 159,
+    "coverage_total": "84.50%",
+    "coverage_gate": ">=84% reached",
+    "lint/typecheck": "no separate lint/typecheck command configured; pytest with coverage gate is the gate",
+    "all_fixes_guard_tests_pass": true
+  },
+  "commits": [
+    "19208d8 WO-016 F01: sandbox run_command python3 host-FS confinement fail-closed",
+    "abc742a WO-016 F03+F04: digest exact match + scripted temp/seed honesty",
+    "eeb3281 WO-016 F02: amend non-destructive default (and study-side digest gate)",
+    "2d94f37 WO-016 F05+F09: setup_files write gate + explicit report calibration",
+    "e9027ce WO-016 F06+F10: UI token out of fetch query strings + project_root anchored",
+    "0e6d11b WO-016 F07+F11: compare statistical note + coverage gate and targeted tests",
+    "444f980 WO-016: release 0.2.1 (version bump + changelog)",
+    "b942456 test: align packaging smoke version with release 0.2.1"
+  ],
+  "notes": [
+    "No model changes and no deletions other than the exact dist prune list above.",
+    "dist/ and build/ are gitignored, so the prune/rebuild is filesystem hygiene only (not a tracked deletion).",
+    "Guard tests were written to fail pre-fix and pass post-fix; all pass now.",
+    "Separate commits per fix area plus a release commit; tag v0.2.1 pushed to origin/main."
+  ]
+}
