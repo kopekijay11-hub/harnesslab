@@ -69,7 +69,14 @@
     "lint/typecheck": "no separate lint/typecheck command configured; pytest with coverage gate (--cov-fail-under=84) is the gate",
     "all_guard_tests_pass": true,
     "pre_existing_tests_still_green": true,
-    "ci_github_actions": "runs triggered by the WO-017 pushes conclude 'failure'; individual job logs/check-runs are not readable with the available gh token (404 on runs/*/jobs, runs/*/logs, check-runs; 403 on rerun). All verification below (tests, coverage, smoke, PyPI upload) was performed locally and passes. CI status could not be independently confirmed from job output."
+    "ci_github_actions": "Root cause found via workflow HTML page: 'Invalid workflow file: Unrecognized named-value: secrets' at ci.yml#L1 (Line 52, Col 13) -- the 'secrets' context is not recognized in 'if:' expressions in this GitHub Actions instance, so the publish step's 'if: ${{ secrets.PYPI_API_TOKEN != '' }}' failed the workflow before any job was scheduled (runs 16-23, IDs 52703513920-52728381049, all immediate failure with zero jobs). Fix: removed the 'if:' condition and used a shell-level '[ -n \"${TWINE_PASSWORD}\" ]' token check (ci.yml publish step). Fix verified green: run 24 (id=52728723082, commit 0e7954a) SUCCESS across all 5 matrix Python versions (3.10, 3.11, 3.12, 3.13, 3.14); 5 jobs completed; only Node.js 20 deprecation warnings, no failures.",
+    "ci_run_ids": {
+      "16": 52703513920, "17": 52703518254, "18": 52705087586, "19": 52705712804,
+      "20": 52706651005, "21": 52707197419, "22": 52707390443, "23": 52728381049,
+      "24_green": 52728723082
+    },
+    "root_cause": "secrets context unrecognized in if: expression at ci.yml line 52 ('secrets.PYPI_API_TOKEN != ''')",
+    "fix": "removed if: condition from publish step; shell-level [ -n \"${TWINE_PASSWORD}\" ] token check instead"
   },
   "commits": [
     "3bab954 WO-017: universal OpenAI-compatible provider + guard tests + UI provider picker",
@@ -84,7 +91,7 @@
     "API key value never appears in config, traces, or provenance (verified by guard test test_key_value_never_leaks_into_provenance_or_trace and the end-to-end smoke).",
     "dist/ and build/ are gitignored; no tracked deletions.",
     "173 pre-existing tests still green; 18 new guard tests; total 191; coverage 84.68% (gate >=84% reached).",
-    "Tag v0.3.0 points to release commit e057b57; main advances to 298041e with test-only commits after the release tag (source identical to tagged release).",
-    "CI on GitHub Actions concludes failure for WO-017 pushes, but job output is not readable with the available token; local verification (191 tests, 84.68% coverage, clean-venv smoke, PyPI upload) passes."
+    "Tag v0.3.0 points to release commit e057b57; main at 0e7954a (CI fix commit). Source identical to tagged release apart from CI workflow fix.",
+    "CI on GitHub Actions: runs 16-23 failed immediately (zero jobs) due to 'secrets' context unrecognized in if: expression at ci.yml line 52; run 24 (id=52728723082) is green across all 5 matrix Python versions (3.10-3.14). Local verification (191 tests, 84.68% coverage, clean-venv smoke, PyPI upload) passes."
   ]
 }
