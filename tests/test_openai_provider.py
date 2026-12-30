@@ -209,3 +209,79 @@ def test_config_openai_compatible_missing_fields_fail():
     partial2["model"] = dict(base["model"], api_key_env="MY_KEY")  # missing base_url
     with pytest.raises(ValidationError):
         parse_harness(partial2)
+
+
+class _BadJsonHandler(BaseHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        self.calls = kwargs.pop("calls")
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):
+        if self.path == "/models":
+            self.calls.append(("GET", "/models"))
+            self._sj(200, {"data": [{"id": "gpt-4o-mini"}]})
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        if self.path == "/chat/completions":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            self.rfile.read(length) if length else None
+            self.calls.append(("POST", "/chat/completions"))
+            body = b"not json at all"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def _sj(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        return
+
+
+def _start_bad_json():
+    port = _free_port()
+    calls = []
+    server = ThreadingHTTPServer(("127.0.0.1", port), lambda *a, **k: _BadJsonHandler(*a, calls=calls, **k))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port, calls
+
+
+def test_health_check_true():
+    server, port, calls = _start_fake(expect_key=False)
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        assert prov.health_check() is True
+    finally:
+        server.shutdown()
+
+
+def test_health_check_false_never_raises():
+    with pytest.raises(PreflightError):
+        OpenAICompatibleProvider("gpt-4o-mini", "http://127.0.0.1:1", "OPENAI_API_KEY").preflight()
+    prov = OpenAICompatibleProvider("gpt-4o-mini", "http://127.0.0.1:1", "OPENAI_API_KEY")
+    assert prov.health_check() is False
+
+
+def test_next_invalid_json_raises_provider_error(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    server, port, calls = _start_bad_json()
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        with pytest.raises(ProviderError):
+            prov.next("context here")
+    finally:
+        server.shutdown()
