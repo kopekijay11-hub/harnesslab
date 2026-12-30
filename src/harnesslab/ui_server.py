@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .compare import compare as _engine_compare
+from .compare import UNSET, compare as _engine_compare
 from .capture import capture as _engine_capture, CaptureError
 from .config import ValidationError, load_harness, load_task_set, parse_harness
 from .importer import TaskImportError, parse_customer_tasks, preview_rows, write_taskset
@@ -310,13 +310,23 @@ class HarnessLabUI:
         }
 
     # -- compare --------------------------------------------------------
-    def run_compare(self, harness_a: str, harness_b: str, taskset: str) -> dict:
+    def run_compare(self, harness_a: str, harness_b: str, taskset: str,
+                    trials: int | None = None,
+                    temperature: float | None = None,
+                    seed_base: int | None | object = UNSET) -> dict:
         ra = _resolve_safe(harness_a, must_be="file")
         rb = _resolve_safe(harness_b, must_be="file")
         ts = _resolve_safe(taskset, must_be="dir")
         self.require_not_ollama(ra)
         self.require_not_ollama(rb)
-        report_dir = _engine_compare(ra, rb, ts)
+        kwargs: dict = {}
+        if trials is not None:
+            kwargs["trials"] = trials
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        if seed_base is not UNSET:
+            kwargs["seed_base"] = seed_base
+        report_dir = _engine_compare(ra, rb, ts, **kwargs)
         with open(os.path.join(report_dir, "comparison.json"), "r", encoding="utf-8") as fh:
             report = json.load(fh)
         report["report_dir"] = os.path.relpath(report_dir, project_root())
@@ -409,23 +419,33 @@ class HarnessLabUI:
         return entries
 
     # -- trace ----------------------------------------------------------
-    def get_trace(self, run_dir: str, task_id: str) -> dict:
+    def get_trace(self, run_dir: str, task_id: str, arm: str | None = None) -> dict:
         rdir = _resolve_safe(run_dir, must_be="dir")
-        traces_dir = os.path.join(rdir, "traces")
-        if not os.path.isdir(traces_dir):
-            raise UiError(404, f"no traces in {run_dir}")
-        for name in sorted(os.listdir(traces_dir)):
-            if not name.endswith(".json"):
+        if arm in ("a", "b"):
+            candidates = [os.path.join(rdir, arm, "traces")]
+        else:
+            # Single-run layout (<run>/traces) or a compare run layout
+            # (<run>/a/traces + <run>/b/traces); default to arm a for a
+            # top-level compare dir (WO-020: /api/trace on compare runs).
+            candidates = [os.path.join(rdir, "traces"),
+                          os.path.join(rdir, "a", "traces"),
+                          os.path.join(rdir, "b", "traces")]
+        for traces_dir in candidates:
+            if not os.path.isdir(traces_dir):
                 continue
-            path = os.path.join(traces_dir, name)
-            try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    trace = json.load(fh)
-            except (OSError, ValueError):
-                continue
-            if trace.get("task_id") == task_id:
-                return trace
-        raise UiError(404, f"no trace for task {task_id!r} in {run_dir}")
+            for name in sorted(os.listdir(traces_dir)):
+                if not name.endswith(".json"):
+                    continue
+                path = os.path.join(traces_dir, name)
+                try:
+                    with open(path, "r", encoding="utf-8") as fh:
+                        trace = json.load(fh)
+                except (OSError, ValueError):
+                    continue
+                if trace.get("task_id") == task_id:
+                    return trace
+        suffix = f" (arm {arm})" if arm else ""
+        raise UiError(404, f"no trace for task {task_id!r} in {run_dir}{suffix}")
 
     # -- report ---------------------------------------------------------
     def get_report_html(self, run_dir: str) -> str:
@@ -534,8 +554,9 @@ class _Handler(BaseHTTPRequestHandler):
             q = self._query()
             run_dir = q.get("run_dir", [""])[0]
             task_id = q.get("task_id", [""])[0]
+            arm = q.get("arm", [None])[0]
             try:
-                trace = self._app().get_trace(run_dir, task_id)
+                trace = self._app().get_trace(run_dir, task_id, arm)
                 self._send_json(200, trace)
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
@@ -571,9 +592,13 @@ class _Handler(BaseHTTPRequestHandler):
             body = {}
         if path == "/api/compare":
             try:
+                body_seed = body.get("seed_base")
                 report = self._app().run_compare(
                     body.get("harness_a", ""), body.get("harness_b", ""),
-                    body.get("taskset", ""))
+                    body.get("taskset", ""),
+                    trials=body.get("trials"),
+                    temperature=body.get("temperature"),
+                    seed_base=(UNSET if body_seed is None else body_seed))
                 self._send_json(200, report)
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
@@ -716,6 +741,12 @@ PAGE_HTML = """<!DOCTYPE html>
         <select id="taskset"></select>
       </div>
       <button class="run" id="runBtn">Run comparison</button>
+      <label style="margin:0;">Trials</label>
+      <input id="trials" type="number" min="1" value="1" style="width:80px;">
+      <label style="margin:0;">Temp</label>
+      <input id="temperature" type="number" step="0.1" placeholder="optional" style="width:100px;">
+      <label style="margin:0;">Seed base</label>
+      <input id="seedBase" type="number" placeholder="optional" style="width:120px;">
       <span id="status" class="status">Ready.</span>
     </div>
     <div id="errorBox" class="error"></div>
@@ -1229,8 +1260,8 @@ PAGE_HTML = """<!DOCTYPE html>
         return;
       }
       var base = latest.dir;
-      fetchTrace(taskId, base + "/a").then(function () {}, function () {
-        fetchTrace(taskId, base + "/b").then(function () {}, function () {
+      fetchTrace(taskId, base, "a").then(function () {}, function () {
+        fetchTrace(taskId, base, "b").then(function () {}, function () {
           traceArea.innerHTML = '<div class="error">Trace not found for task ' + escapeHtml(taskId) + '.</div>';
           traceArea.className = "trace open";
         });
@@ -1241,8 +1272,10 @@ PAGE_HTML = """<!DOCTYPE html>
     });
   }
 
-  function fetchTrace(taskId, runDir) {
-    return api("/api/trace?run_dir=" + encodeURIComponent(runDir) + "&task_id=" + encodeURIComponent(taskId), "GET").then(function (trace) {
+  function fetchTrace(taskId, runDir, arm) {
+    var url = "/api/trace?run_dir=" + encodeURIComponent(runDir) + "&task_id=" + encodeURIComponent(taskId);
+    if (arm) { url += "&arm=" + encodeURIComponent(arm); }
+    return api(url, "GET").then(function (trace) {
       traceArea.className = "trace open";
       var html = '<h4>Trace: ' + escapeHtml(trace.task_id) + ' &middot; verdict <b>' + escapeHtml(trace.verdict) + '</b>' +
         (trace.stop_reason ? ' &middot; stop_reason: ' + escapeHtml(trace.stop_reason) : '') + '</h4>';
@@ -1279,7 +1312,14 @@ PAGE_HTML = """<!DOCTYPE html>
     if (!a || !b || !t) { setError("Choose harness A, harness B, and a task set."); return; }
     runBtn.disabled = true;
     setStatus("Running comparison...");
-    api("/api/compare", "POST", { harness_a: a, harness_b: b, taskset: t }).then(function (report) {
+    var body = { harness_a: a, harness_b: b, taskset: t };
+    var trialsVal = parseInt($("trials").value, 10);
+    if (!isNaN(trialsVal)) { body.trials = trialsVal; }
+    var tempVal = $("temperature").value;
+    if (tempVal !== "") { body.temperature = parseFloat(tempVal); }
+    var seedVal = $("seedBase").value;
+    if (seedVal !== "") { body.seed_base = parseInt(seedVal, 10); }
+    api("/api/compare", "POST", body).then(function (report) {
       report.harness_a = { name: (report.harness_a || {}).name, version: (report.harness_a || {}).version, path: a };
       report.harness_b = { name: (report.harness_b || {}).name, version: (report.harness_b || {}).version, path: b };
       renderCompare(report);

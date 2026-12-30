@@ -19,7 +19,7 @@ from .calibrate import (
     run_aa_calibration,
 )
 from .capture import CaptureError
-from .compare import UNSET, compare
+from .compare import MAX_TRIALS, UNSET, compare
 from .config import ValidationError
 from .importer import TaskImportError, import_nemesis_file, import_tasks_file
 from .providers import PreflightError
@@ -129,6 +129,12 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"unknown argument: {rest[i]}", file=sys.stderr)
                     return 2
+            if trials < 1:
+                print("error: --trials must be >= 1", file=sys.stderr)
+                return 2
+            if trials > MAX_TRIALS:
+                print(f"error: --trials must be <= {MAX_TRIALS}", file=sys.stderr)
+                return 2
             report_dir = compare(harness_a, harness_b, taskset,
                                  trials=trials, temperature=temperature,
                                  seed_base=seed_base,

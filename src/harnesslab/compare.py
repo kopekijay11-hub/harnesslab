@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from .config import load_harness, load_task_set
+from .config import ValidationError, load_harness, load_task_set
 from .providers import OllamaProvider, OpenAICompatibleProvider, PreflightError
 from .runner import RESULTS_DIR, _now_stamp, run_task
 
@@ -365,6 +365,7 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     return results_a, results_b, aborted_reason
 
 MAX_ALLOCATED_TRIALS = 100000
+MAX_TRIALS = 100000
 
 
 def _allocate_trials(base_trials: int, task_weights: dict[str, float]) -> tuple[dict[str, int], str]:
@@ -443,6 +444,10 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             run_label: str | None = None,
             output_dir: str | None = None,
             calibration: dict[str, Any] | None = None) -> str:
+    if trials < 1:
+        raise ValidationError("trials must be >= 1")
+    if trials > MAX_TRIALS:
+        raise ValidationError(f"trials must be <= {MAX_TRIALS}")
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
     seed_base = _resolve_seed_base(

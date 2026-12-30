@@ -415,3 +415,77 @@ def test_nonlocal_host_refused_without_allow_remote(monkeypatch, tmp_path):
     monkeypatch.setattr(scorecard_mod, "REPORT_PARENT", str(tmp_path / "runs"))
     rc = _ui_main(["--host", "192.168.1.1"])
     assert rc == 2
+
+
+def test_compare_endpoint_passes_trials_and_seed(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    ha = _write_harness(root, "bare")
+    hb = _write_harness(root, "guarded")
+    ts = _write_taskset(root, "t1", [{"type": "final", "answer": "done"}])
+    status, report = _request(port, token, "POST", "/api/compare", {
+        "harness_a": os.path.relpath(ha, root),
+        "harness_b": os.path.relpath(hb, root),
+        "taskset": os.path.relpath(ts, root),
+        "trials": 2, "seed_base": 7,
+    })
+    assert status == 200, (status, report)
+    assert report["trials"] == 2
+    assert report["seed_base"] == 7
+    row = report["tasks"][0]
+    assert row["a_trials"][0]["seed"] == 7
+    assert row["b_trials"][0]["seed"] == 7
+    assert row["a_trials"][1]["seed"] == 8
+    assert row["b_trials"][1]["seed"] == 8
+
+
+def test_compare_endpoint_trials_zero_rejected(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    ha = _write_harness(root, "bare")
+    hb = _write_harness(root, "guarded")
+    ts = _write_taskset(root, "t1", [{"type": "final", "answer": "done"}])
+    status, body = _request(port, token, "POST", "/api/compare", {
+        "harness_a": os.path.relpath(ha, root),
+        "harness_b": os.path.relpath(hb, root),
+        "taskset": os.path.relpath(ts, root),
+        "trials": 0,
+    })
+    assert status == 400, (status, body)
+    assert "trials" in body.get("error", "").lower()
+
+
+def test_trace_top_level_compare_and_arm_selection(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    ha = _write_harness(root, "bare")
+    hb = _write_harness(root, "guarded")
+    ts = _write_taskset(root, "t1", [{"type": "final", "answer": "done"}])
+    _request(port, token, "POST", "/api/compare", {
+        "harness_a": os.path.relpath(ha, root),
+        "harness_b": os.path.relpath(hb, root),
+        "taskset": os.path.relpath(ts, root),
+    })
+    latest = _request(port, token, "GET", "/api/history")[1]["runs"][0]
+    assert latest["type"] == "compare"
+    top = latest["dir"]
+    # Top-level compare dir resolves arm a by default (WO-020 F07).
+    status, trace_a = _request(port, token, "GET",
+                              "/api/trace?run_dir=" + top + "&task_id=t1")
+    assert status == 200, (status, trace_a)
+    assert trace_a["task_id"] == "t1"
+    assert trace_a["harness"]["name"] == "bare"
+    # Explicit arm selection reads b/traces.
+    status, trace_b = _request(port, token, "GET",
+                              "/api/trace?run_dir=" + top + "&task_id=t1&arm=b")
+    assert status == 200, (status, trace_b)
+    assert trace_b["harness"]["name"] == "guarded"
+    # Direct arm dirs still work.
+    status, trace_ad = _request(port, token, "GET",
+                               "/api/trace?run_dir=" + top + "/a&task_id=t1")
+    assert status == 200 and trace_ad["harness"]["name"] == "bare"
+
+
+def test_ui_page_has_trials_temp_seed_controls(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    status, headers, html = _fetch(port, token, "/")
+    assert status == 200
+    assert 'id="trials"' in html and 'id="temperature"' in html and 'id="seedBase"' in html
+    assert "body.trials" in html and "body.seed_base" in html
