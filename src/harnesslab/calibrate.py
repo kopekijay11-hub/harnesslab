@@ -251,8 +251,21 @@ def calibrate_from_runs(
     flip_fp = sum(1 for m in null_max_task_deltas if m >= flip_bar)
 
     # Consequence-weighted aggregate FPR: weighted average per-task delta rate
-    # vs the bar expressed as a rate (bar / total opportunities).
-    bar_rate = bar / total_pairs if total_pairs > 0 else 0.0
+    # (a rate in [-1, 1]) vs the bar expressed as a rate. The bar is an aggregate
+    # count over total paired opportunities, so bar / total_opportunities is its
+    # rate equivalent. When bar exceeds the number of opportunities the aggregate
+    # bar is unreachable and the rate would exceed 1; clamp it to 1.0 and record
+    # that the resulting weighted FPR of 0 is by construction, not evidence
+    # (WO-020-F06).
+    bar_rate_raw = bar / total_pairs if total_pairs > 0 else 0.0
+    bar_rate_clamped = bar_rate_raw > 1.0
+    bar_rate = min(1.0, bar_rate_raw)
+    weighted_note = None
+    if bar_rate_clamped:
+        weighted_note = (
+            f"bar={bar} exceeds total paired opportunities={total_pairs}; the aggregate "
+            "bar is unreachable, so bar_rate is clamped to 1.0 and a weighted FPR of 0 "
+            "is by construction, not evidence")
     weighted_fp = sum(1 for d in null_weighted_deltas if abs(d) >= bar_rate)
     weighted_fpr = weighted_fp / iterations
 
@@ -313,6 +326,11 @@ def calibrate_from_runs(
         "weighted": {
             "bar": bar,
             "bar_rate": round(bar_rate, 6),
+            "bar_rate_raw": round(bar_rate_raw, 6),
+            "bar_rate_clamped": bar_rate_clamped,
+            "bar_rate_units": ("bar / total_opportunities clamped to [0, 1]; the weighted "
+                              "delta is a per-task weighted rate in [-1, 1]"),
+            "note": weighted_note,
             "observed_weighted_delta_rate": round(obs_weighted_delta_rate, 6),
             "false_positives": weighted_fp,
             "false_positive_rate": round(weighted_fpr, 6),
@@ -411,7 +429,7 @@ def format_calibration_summary(cal: dict[str, Any]) -> str:
     flip = cal["per_task_flip"]
     wtd = cal.get("weighted", {})
     mode_tag = "A/A" if cal.get("aa_mode") else cal.get("method", "permutation")
-    return (
+    summary = (
         f"Calibration ({mode_tag}, {cal['iterations']} resamples, {cal['total_opportunities']} opps/arm): "
         f"bar +/-{cal['bar']} FPR={agg['false_positive_rate']:.1%} "
         f"({agg['false_positives']}/{cal['iterations']}); "
@@ -420,6 +438,9 @@ def format_calibration_summary(cal: dict[str, Any]) -> str:
         f"recommended <=5% FPR bars: +/-{agg['recommended_bar_5pct']} agg, "
         f">={flip['recommended_flip_bar_5pct']} flip."
     )
+    if wtd.get("bar_rate_clamped"):
+        summary += f" NOTE: {wtd.get('note')}."
+    return summary
 
 
 def format_calibration_limit_line(cal: dict[str, Any]) -> str:
