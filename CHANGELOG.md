@@ -2,6 +2,52 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
+## [0.3.2] - 2026-12-30 (WO-020)
+
+### Fixed
+- **F01 confinement**: python3 scripts now run under a bubblewrap OS sandbox
+  (whole process tree; `--unshare-all`, `--cap-drop ALL`, sandbox rw at /work,
+  interpreter/system read-only). `subprocess`, `os.system`/`os.popen`, and
+  `ctypes` can no longer reach `/etc/hostname` or exfiltrate it. Fail closed
+  when bubblewrap is unavailable instead of running unconfined. Non-python
+  allowlisted commands keep argv/parent-escape guards (not a full OS sandbox).
+- **F02 consequence_weight**: reject NaN/Infinity and weights > 1000 in
+  `config.py` and the customer importer; cap proportional trial allocation at
+  100000 trials/task. Malformed tasksets fail fast instead of hanging/crashing.
+- **F03 scripted suffix default**: the per-trial ` [trial:...]` suffix is off
+  by default for scripted compares/runs/UI (no default seed base); explicit
+  `--temperature`/`--seed-base` still apply it. Real providers keep the
+  historical default seed base.
+- **F04 setup fixtures**: `setup_files` are materialized as privileged harness
+  inputs regardless of the agent-facing `allow_write`, while the agent's own
+  writes remain denied. Read-only harnesses that require provided fixtures no
+  longer fail.
+- **F05 provenance**: corrected `reports/WO-018-report.json` to HEAD ca1e4c6 /
+  ci_main_run 52843401735 (tag v0.3.1 -> 1a3e6aa, ci_tag_run 52843084992),
+  updated README stale 0.3.0/191 references, pruned superseded dist 0.3.0, and
+  added release-consistency guard tests.
+- **F06 calibration**: weighted `bar_rate` is clamped to [0,1] with the raw
+  value, clamp flag, units, and a by-construction note when `bar` exceeds the
+  paired opportunities (no more 1.2 / misleading 0 FPR).
+- **LOW trials/UI**: `--trials 0/-1` now exits 2 (and `compare()` raises
+  ValidationError) with no report; the UI exposes trials/temperature/seed-base
+  controls; `/api/trace` resolves compare runs (top-level a/b layout) with
+  explicit arm selection while keeping single-run/direct-arm layouts.
+
+### Added
+- WO-020 guard tests for F01-F06 and the LOW trials/UI-trace gaps (224 total).
+- Release-consistency check (pyproject/`__version__`/CHANGELOG/README/dist and
+  the corrected WO-018 report) run in the release job.
+- CI installs bubblewrap for the F01 confinement guard and uses
+  `twine upload --skip-existing` for idempotent releases.
+
+### Changed
+- Bumped package version to `0.3.2`.
+- Test suite: 201 -> 224 tests (+23 WO-020 guard tests); coverage 85.08%.
+- Documented: run the full suite for the coverage gate; single-file/subset runs
+  use `--no-cov` (subset coverage failures are a gate-scope quirk, not test
+  failures).
+
 ## [0.3.1] - 2026-12-30 (WO-018)
 
 ### Added
