@@ -46,7 +46,7 @@ jobs:
       - name: Check release consistency
         run: |
           python -m pip install pytest
-          pytest tests/test_wo020_f05_release.py -q --no-cov
+          pytest -o addopts="" tests/test_wo020_f05_release.py -q
       - name: Install bubblewrap (python3 OS confinement)
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Smoke test (clean venv, no model/keys)

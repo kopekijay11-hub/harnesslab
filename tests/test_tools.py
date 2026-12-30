@@ -229,3 +229,43 @@ def test_run_command_python3_without_bwrap_fails_closed(monkeypatch, sandbox, tm
     result = run_command(sandbox, ["python3", "x.py"], timeout=5.0)
     assert result.ok is False
     assert "bubblewrap" in result.error.lower()
+
+
+def test_bwrap_bind_specs_includes_standalone_interpreter_prefix(tmp_path):
+    # A standalone/toolchain python outside /usr (e.g. GitHub toolcache) needs
+    # its prefix (bin+lib) bound or the interpreter fails to load libpython.
+    import harnesslab.tools as tools_mod
+
+    root = tmp_path / "opt" / "python"
+    (root / "bin").mkdir(parents=True)
+    (root / "lib").mkdir()
+    py = root / "bin" / "python3"
+    py.write_text("#!/usr/bin/env python3")
+    specs = tools_mod._bwrap_bind_specs(str(py))
+    bound = {os.path.realpath(src) for src, _ in specs}
+    assert os.path.realpath(root) in bound
+
+
+def test_bwrap_bind_specs_includes_venv_root(tmp_path):
+    import harnesslab.tools as tools_mod
+
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    py = venv / "bin" / "python3"
+    py.write_text("#!/usr/bin/env python3")
+    specs = tools_mod._bwrap_bind_specs(str(py))
+    bound = {os.path.realpath(src) for src, _ in specs}
+    assert os.path.realpath(venv) in bound
+
+
+def test_bwrap_bind_specs_covers_system_python():
+    import shutil
+    import harnesslab.tools as tools_mod
+
+    if not os.path.exists("/usr/bin/python3"):
+        import pytest
+        pytest.skip("/usr/bin/python3 not available")
+    specs = tools_mod._bwrap_bind_specs("/usr/bin/python3")
+    bound = {os.path.realpath(src) for src, _ in specs}
+    assert os.path.realpath("/usr") in bound

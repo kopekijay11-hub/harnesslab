@@ -43,9 +43,16 @@ def _bwrap_bind_specs(resolved_binary: str) -> list[tuple[str, str]]:
         )
 
     if not covered(resolved_binary):
-        venv_root = os.path.dirname(os.path.dirname(resolved_binary))
-        if os.path.isfile(os.path.join(venv_root, "pyvenv.cfg")):
-            specs.append((venv_root, venv_root))
+        # Bind the interpreter's installation prefix so the dynamic loader,
+        # libpython, and stdlib are visible for standalone/toolchain/conda/
+        # pyenv installs outside /usr (or a venv). Binding only the bin directory
+        # would leave libpython.so unloaded (exit 127) under bwrap.
+        prefix = os.path.dirname(os.path.dirname(resolved_binary))
+        if os.path.isfile(os.path.join(prefix, "pyvenv.cfg")):
+            specs.append((prefix, prefix))
+        elif os.path.isdir(os.path.join(prefix, "lib")) or os.path.isdir(
+                os.path.join(prefix, "lib64")):
+            specs.append((prefix, prefix))
         else:
             specs.append((os.path.dirname(resolved_binary), os.path.dirname(resolved_binary)))
     return specs
