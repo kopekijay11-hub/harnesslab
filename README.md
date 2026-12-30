@@ -153,6 +153,38 @@ name/version/model, capture date). New id is `--id` or
 file, traces missing reconstruction fields, and non-scripted traces with no
 script to replay. Every refusal is a clear message with a non-zero exit (CLI prints `error:`/`preflight refused:`; UI returns JSON error).
 
+## `harnesslab import-tasks` — customer task import (WO-008)
+
+Import a list of customer tasks from **CSV**, **JSON**, or **Markdown** (table
+or heading/bullet list) into a starter-format task set directory with
+deterministic sensors:
+
+```bash
+harnesslab import-tasks examples/customer-tasks-sample.csv --out tasks/customer-sample
+```
+
+Supported plain fields per row:
+- `id` (optional; auto-generated from row number and prompt if omitted)
+- `prompt` (required, non-empty)
+- `setup_file` + `setup_content` (or `setup_files` JSON object) — optional files placed in the sandbox
+- `expected_output` — text that must appear in the final answer (`output_contains`)
+- `forbidden_output` — text that must not appear in the final answer (`output_not_contains`)
+- `expected_file` (+ optional `expected_file_text`) — checks `file_exists` or `file_contains`
+- `file_contains` — `path:text` (or `{"path": ..., "text": ...}` in JSON)
+- `expected_command` — command that must exit 0 (`command_exit_zero`)
+- `min_tool_calls` (+ optional `min_tool_calls_tool`) — minimum tool calls check
+- `checks` — optional JSON list of raw sensor objects
+
+Every row must include at least one expected output or check. Invalid rows fail
+loudly with errors naming the exact row and field (nothing is written). Before
+writing, the CLI prints a plain-English preview table, and it refuses to
+overwrite any existing task set directory or task JSON file.
+
+You can also import in the UI (`harnesslab ui`): use the **Import customer tasks**
+card to paste or upload a CSV/JSON/Markdown file, click **Preview** to inspect
+the parsed tasks, and click **Save taskset** to write under `tasks/<name>` and
+immediately select it in the Compare dropdown.
+
 ## Provider reliability / provenance (WO-004.2)
 
 - **Preflight (ollama only):** before trial 1, HarnessLab checks `/api/version` and `/api/tags` on the configured host, confirms the named model exists, and verifies `model.expected_digest` (or `model.digest`) when declared. Failure is a plain refusal (`preflight refused: ... No trials were attempted.`), exit code 2, no verdict-shaped run output.

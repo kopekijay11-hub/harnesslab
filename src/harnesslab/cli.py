@@ -14,6 +14,7 @@ import sys
 from .capture import CaptureError
 from .compare import compare
 from .config import ValidationError
+from .importer import TaskImportError, import_tasks_file
 from .providers import PreflightError
 from .report import ReportError, generate_report
 from .runner import run
@@ -47,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         print("       harnesslab compare <harnessA.json> <harnessB.json> <taskset_dir>", file=sys.stderr)
         print("       harnesslab scorecard <harness.json> [--taskset <dir>]", file=sys.stderr)
         print("       harnesslab capture <run_dir> <task_id> --out <taskset_dir> [--id <id>]", file=sys.stderr)
+        print("       harnesslab import-tasks <file> --out <taskset_dir> [--format csv|json|markdown] [--dry-run]", file=sys.stderr)
         print("       harnesslab study <harnessA.json> <harnessB.json> <taskset_dir> [options]", file=sys.stderr)
         print("       harnesslab report <run_dir> [--bar N] [--flip-bar N]", file=sys.stderr)
         print("       harnesslab ui [--port 8765] [--host 127.0.0.1] [--allow-remote] [--allow-ollama]", file=sys.stderr)
@@ -120,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
             return _scorecard_main(argv[1:])
         if command == "capture":
             return _capture_main(argv[1:])
+        if command == "import-tasks":
+            return _import_tasks_main(argv[1:])
         if command == "ui":
             return _ui_main(argv[1:])
         if command == "study":
@@ -131,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     except PreflightError as exc:
         print(f"preflight refused: {exc}", file=sys.stderr)
         return 2
-    except (CaptureError, ReportError, StudyError, ValidationError, ValueError, OSError) as exc:
+    except (CaptureError, ReportError, StudyError, TaskImportError, ValidationError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -284,6 +288,25 @@ def _capture_main(argv: list[str]) -> int:
         return 1
     print(result["plain_english"])
     print(f"captured: {result['task_path']}")
+    return 0
+
+
+def _import_tasks_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="harnesslab import-tasks")
+    parser.add_argument("file")
+    parser.add_argument("--out", required=True, dest="out_dir")
+    parser.add_argument("--format", default="auto", dest="fmt")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    result = import_tasks_file(args.file, args.out_dir, fmt=args.fmt, dry_run=args.dry_run)
+    print(result["preview"])
+    if args.dry_run:
+        print(f"dry-run: {result['count']} task(s) validated (nothing written)")
+    else:
+        print(f"imported {result['count']} task(s) into {result['out_dir']}")
     return 0
 
 

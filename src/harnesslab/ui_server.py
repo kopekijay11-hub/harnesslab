@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from .compare import compare as _engine_compare
 from .capture import capture as _engine_capture, CaptureError
 from .config import ValidationError, load_harness, load_task_set, parse_harness
+from .importer import TaskImportError, parse_customer_tasks, preview_rows, write_taskset
 from . import report as _report_mod
 from . import runner as _runner_mod
 
@@ -244,6 +245,39 @@ class HarnessLabUI:
         with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(harness, fh, indent=2)
         return {"path": os.path.relpath(out_path, project_root()), "name": harness["name"]}
+
+    # -- customer task import -------------------------------------------
+    def preview_import(self, body: dict) -> dict:
+        content = body.get("content", "")
+        fmt = body.get("format", "auto")
+        filename = body.get("filename")
+        try:
+            tasks = parse_customer_tasks(content, filename=filename, fmt=fmt)
+        except TaskImportError as exc:
+            raise UiError(400, str(exc)) from exc
+        return {"count": len(tasks), "tasks": preview_rows(tasks)}
+
+    def save_import(self, body: dict) -> dict:
+        name = body.get("name")
+        if not name or not str(name).strip():
+            raise UiError(400, "taskset name is required")
+        slug = _slug(str(name))
+        rel_dir = os.path.join(TASKS_DIR, slug)
+        out_dir = _resolve_safe(rel_dir, must_exist=False)
+        content = body.get("content", "")
+        fmt = body.get("format", "auto")
+        filename = body.get("filename")
+        try:
+            tasks = parse_customer_tasks(content, filename=filename, fmt=fmt)
+            write_taskset(tasks, out_dir)
+        except TaskImportError as exc:
+            raise UiError(400, str(exc)) from exc
+        return {
+            "path": os.path.relpath(out_dir, project_root()),
+            "name": slug,
+            "count": len(tasks),
+            "task_ids": [t["id"] for t in tasks],
+        }
 
     # -- compare --------------------------------------------------------
     def run_compare(self, harness_a: str, harness_b: str, taskset: str) -> dict:
@@ -530,6 +564,20 @@ class _Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._handle_error(exc)
             return
+        if path == "/api/import/preview":
+            try:
+                result = self._app().preview_import(body)
+                self._send_json(200, result)
+            except Exception as exc:  # noqa: BLE001
+                self._handle_error(exc)
+            return
+        if path == "/api/import/save":
+            try:
+                result = self._app().save_import(body)
+                self._send_json(200, result)
+            except Exception as exc:  # noqa: BLE001
+                self._handle_error(exc)
+            return
         self._send_json(404, {"error": "not found"})
 
     def log_message(self, fmt, *args):  # noqa: N802
@@ -707,6 +755,48 @@ PAGE_HTML = """<!DOCTYPE html>
       <span id="bvStatus" class="status" style="margin-left:12px;"></span>
     </div>
     <div id="bvError" class="error" style="margin-top:10px;"></div>
+  </div>
+
+  <div class="card" id="importCard">
+    <h2>Import customer tasks</h2>
+    <p class="muted">Paste or upload a CSV, JSON, or Markdown task list, preview the deterministic checks, and save as a task set under <code>tasks/</code>.</p>
+    <div class="controls">
+      <div style="flex:1; min-width:200px;">
+        <label>Task set name</label>
+        <input id="impName" type="text" placeholder="e.g. customer-suite">
+      </div>
+      <div style="min-width:140px;">
+        <label>Format</label>
+        <select id="impFormat">
+          <option value="auto">Auto-detect</option>
+          <option value="csv">CSV</option>
+          <option value="json">JSON</option>
+          <option value="markdown">Markdown</option>
+        </select>
+      </div>
+      <div style="flex:1; min-width:200px;">
+        <label>Upload file (.csv, .json, .md)</label>
+        <input id="impFile" type="file" accept=".csv,.json,.md,.markdown,.txt">
+      </div>
+    </div>
+    <div style="margin-top:8px;">
+      <label>Or paste task list</label>
+      <textarea id="impContent" rows="6" placeholder="id,prompt,setup_file,setup_content,expected_output&#10;t01-hello,&quot;Read note.txt and reply.&quot;,note.txt,Hello world,Hello world"></textarea>
+    </div>
+    <div style="margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <button type="button" class="run" id="impPreviewBtn">Preview</button>
+      <button type="button" class="run" id="impSaveBtn">Save taskset</button>
+      <span id="impStatus" class="status"></span>
+    </div>
+    <div id="impError" class="error" style="margin-top:10px;"></div>
+    <div id="impPreviewWrap" style="display:none; margin-top:12px;">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Prompt</th><th>Setup files</th><th>Checks</th></tr>
+        </thead>
+        <tbody id="impPreviewBody"></tbody>
+      </table>
+    </div>
   </div>
 
   <div class="card history">
@@ -1220,6 +1310,82 @@ PAGE_HTML = """<!DOCTYPE html>
   });
 
   runBtn.addEventListener("click", runCompare);
+
+  // -- customer task import UI ----------------------------------------
+  var impName = $("impName");
+  var impFormat = $("impFormat");
+  var impFile = $("impFile");
+  var impContent = $("impContent");
+  var impPreviewBtn = $("impPreviewBtn");
+  var impSaveBtn = $("impSaveBtn");
+  var impStatus = $("impStatus");
+  var impError = $("impError");
+  var impPreviewWrap = $("impPreviewWrap");
+  var impPreviewBody = $("impPreviewBody");
+  var impFilename = "";
+
+  function setImpError(msg) {
+    impError.textContent = msg || "";
+    impError.style.display = msg ? "block" : "none";
+  }
+
+  impFile.addEventListener("change", function () {
+    var f = impFile.files && impFile.files[0];
+    if (!f) return;
+    impFilename = f.name || "";
+    if (!impName.value.trim()) {
+      impName.value = impFilename.replace(/\\.[^.]+$/, "");
+    }
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      impContent.value = ev.target && ev.target.result ? String(ev.target.result) : "";
+    };
+    reader.readAsText(f);
+  });
+
+  impPreviewBtn.addEventListener("click", function () {
+    setImpError("");
+    impStatus.textContent = "Validating...";
+    api("/api/import/preview", "POST", {
+      content: impContent.value,
+      format: impFormat.value,
+      filename: impFilename
+    }).then(function (res) {
+      impPreviewBody.innerHTML = "";
+      (res.tasks || []).forEach(function (t) {
+        var tr = document.createElement("tr");
+        tr.innerHTML = "<td><code>" + escapeHtml(t.id) + "</code></td>" +
+          "<td>" + escapeHtml(t.prompt) + "</td>" +
+          "<td>" + escapeHtml((t.setup_files || []).join(", ") || "-") + "</td>" +
+          "<td>" + escapeHtml(t.checks_summary || "") + "</td>";
+        impPreviewBody.appendChild(tr);
+      });
+      impPreviewWrap.style.display = "block";
+      impStatus.textContent = "Preview ready: " + res.count + " task(s).";
+    }).catch(function (err) {
+      impPreviewWrap.style.display = "none";
+      impStatus.textContent = "";
+      setImpError(err.message);
+    });
+  });
+
+  impSaveBtn.addEventListener("click", function () {
+    setImpError("");
+    impStatus.textContent = "Saving taskset...";
+    api("/api/import/save", "POST", {
+      name: impName.value,
+      content: impContent.value,
+      format: impFormat.value,
+      filename: impFilename
+    }).then(function (res) {
+      impStatus.textContent = "Saved " + res.count + " task(s) to " + res.path + ". Selectable in Compare above.";
+      loadOptions();
+    }).catch(function (err) {
+      impStatus.textContent = "";
+      setImpError(err.message);
+    });
+  });
+
   loadOptions();
   loadHistory();
 })();
