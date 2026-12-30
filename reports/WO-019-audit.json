@@ -1,0 +1,377 @@
+{
+  "schema": "wo019-full-system-audit-v1",
+  "work_order": "WO-019",
+  "title": "Final full-system audit + grading",
+  "auditor": "Kilo (audit only; no fixes, model changes, or deletions)",
+  "audit_type": "full_system_audit_grading",
+  "audit_date_utc": "2026-12-30T23:26:45Z",
+  "working_directory": "/home/kopek/harnesslab",
+  "audited_commit": "ca1e4c66412d3c4eb37d350553ec93cb2f677ab4",
+  "audited_commit_short": "ca1e4c6",
+  "branch": "main",
+  "tag": "v0.3.1",
+  "tag_commit": "1a3e6aa1fd1356756019d4e48429dda04dd4981f",
+  "tag_commit_short": "1a3e6aa",
+  "version": "0.3.1",
+  "release_commit": "1a3e6aa",
+  "audit_only_compliance": {
+    "source_changes": 0,
+    "model_changes": 0,
+    "deletions": 0,
+    "report_files_added": [
+      "reports/WO-019-audit.json",
+      "reports/WO-019-audit.md",
+      "reports/WO-019-ci.json"
+    ],
+    "generated_gitignored_outputs": "runs/ (and .coverage from the verification pytest run); not staged or committed",
+    "note": "No source, model, or deletion changes were made. The audit report is the only tracked addition."
+  },
+  "premise_verification": {
+    "main_ca1e4c6": {
+      "status": "VERIFIED",
+      "evidence": "git rev-parse HEAD = ca1e4c66412d3c4eb37d350553ec93cb2f677ab4; commit message 'WO-018: report JSON (CI, PyPI URL)'; only reports/WO-018-report.json added."
+    },
+    "v0_3_1": {
+      "status": "VERIFIED_CONTENT_TAG_NOT_ON_HEAD",
+      "evidence": "Tag v0.3.1 points to 1a3e6aa (the release commit), one commit behind HEAD ca1e4c6. pyproject/__init__/wheel/PyPI all report 0.3.1. ca1e4c6 adds only reports/WO-018-report.json, so release content is identical; the tag is not on HEAD."
+    },
+    "201_tests": {
+      "status": "VERIFIED",
+      "evidence": ".venv/bin/python -m pytest -q -> 201 passed in 18.13s; coverage 84.93% (gate 84)."
+    },
+    "ci_green": {
+      "status": "VERIFIED",
+      "evidence": "Run 52843401735 (ca1e4c6, main) success, all five pytest jobs success, release skipped (not a tag). Run 52843084992 (1a3e6aa, tag) success, including release job. Run 52842932561 (1a3e6aa) success. See reports/WO-019-ci.json."
+    },
+    "stop_mismatch": {
+      "status": "CONFIRMED",
+      "evidence": "WO-018-report.json records commit 1a3e6aa, ci_main_run 52842932561, ci_tag_run 52843084992. Both CI run IDs belong to 1a3e6aa; the actual ca1e4c6 main run is 52843401735, which the report omits. README still says 0.3.0 wheel (line 96) and 191 tests (line 289). dist/ still contains 0.3.0 alongside 0.3.1. Substantive regressions also confirmed: F01 sandbox bypass, default scripted suffix, unbounded consequence_weight hang/crash, and F05 setup-fixture suppression.",
+      "impact": "The premise's provenance/doc claims do not fully match the audited tree. The audit proceeds to grade rather than halt because the mismatches are reportable and the requested full audit/grading remains valid; no fixes were applied."
+    }
+  },
+  "test_evidence": {
+    "full_suite_command": ".venv/bin/python -m pytest -q",
+    "full_suite_result": "201 passed in 18.13s",
+    "coverage": "84.93% (required >= 84)",
+    "coverage_gate": "pyproject.toml addopts --cov-fail-under=84",
+    "targeted_closure_tests": "16 passed in 3.15s with --no-cov (F02 amend default/backup, F09 explicit calibration flag, F10 project_root anchored, test_reliability)",
+    "subset_coverage_quirk": "Running a single file or subset with the global gate exits 1 on coverage even when tests pass: tests/test_openai_provider.py -> 18 passed but 7.48% coverage; a closure subset -> 16 passed but 43.59% coverage. The full suite is the intended gate.",
+    "new_wo018_tests": "tests/test_wo018_consequence.py (270 lines, 10 tests) for schema validation, proportional allocation, weighted verdict beside unweighted, weighted calibration section, report Consequence section, and import consequence_weight."
+  },
+  "ci_evidence": {
+    "ci_json": "reports/WO-019-ci.json",
+    "main_run": {
+      "run_id": "52843401735",
+      "head_sha": "ca1e4c66412d3c4eb37d350553ec93cb2f677ab4",
+      "conclusion": "success",
+      "jobs": "pytest 3.10/3.11/3.12/3.13/3.14 all success; release skipped"
+    },
+    "tag_runs": [
+      {
+        "run_id": "52843084992",
+        "head_sha": "1a3e6aa1fd1356756019d4e48429dda04dd4981f",
+        "conclusion": "success",
+        "jobs": "all pytest jobs success; release success (PyPI 0.3.1 publish)"
+      },
+      {
+        "run_id": "52842932561",
+        "head_sha": "1a3e6aa1fd1356756019d4e48429dda04dd4981f",
+        "conclusion": "success",
+        "jobs": "all pytest jobs success; release skipped"
+      }
+    ],
+    "pypi": {
+      "project": "harnesslab-workbench",
+      "version": "0.3.1",
+      "wheel_sha256": "d3f3b7cdc0ad1e0710047dc99e1aaaced1040edd0fa9de93a3db538524773b96",
+      "sdist_sha256": "93856c5b73555cf89defe9782a4778ba10f81e8a0f7066dcac49ff06f72bbf15",
+      "local_dist_match": true,
+      "requires_dist": "dev extras only (pytest, pytest-cov, build); no runtime dependencies",
+      "requires_python": ">=3.10"
+    },
+    "clean_venv_smoke": "pass: fresh venv installed dist/...0.3.1...whl with --no-index; harnesslab --version = 0.3.1; compare bare vs guarded starter = 12/12 both; report generated (no-evidence, delta 0)",
+    "report_json_mismatch": "WO-018-report.json ci_main_run=52842932561 and ci_tag_run=52843084992 both belong to 1a3e6aa; the ca1e4c6 main run 52843401735 is omitted. Substantive CI status is green, but the report's provenance labels are wrong."
+  },
+  "assembled_proofs": [
+    {
+      "name": "compare (scripted bare vs guarded, starter, 1 trial)",
+      "command": ".venv/bin/harnesslab compare examples/bare.json examples/guarded.json tasks/starter --trials 1 --run-label w019-compare",
+      "result": "PASS",
+      "evidence": "runs/20261230-232435-175755-w019-compare/comparison.json: a 12/12, b 12/12, fixed 0, broke 0, 12 tasks, 0 flips; verdict line no-evidence (delta 0, bar +/-6)"
+    },
+    {
+      "name": "report (one-page md + html)",
+      "command": ".venv/bin/harnesslab report runs/20261230-232435-175755-w019-compare --bar 6 --flip-bar 3",
+      "result": "PASS",
+      "evidence": "report.md/report.html generated; sections Verdict, Method, Per-Task Results, Consequence, Limits, Provenance; HTML 7414 bytes; verdict no-evidence; consequence section present (all weights 1)"
+    },
+    {
+      "name": "import-tasks (customer CSV) + import-nemesis (battery JSON)",
+      "command": ".venv/bin/harnesslab import-tasks examples/customer-tasks-sample.csv --out /tmp/kilo/w019/proofs/import/csv; .venv/bin/harnesslab import-nemesis examples/nemesis-battery-sample.json --out /tmp/kilo/w019/proofs/import/nem",
+      "result": "PASS",
+      "evidence": "CSV dry-run 12 validated/written; Nemesis dry-run 4 validated/written; re-import overwrite refused (exit 1); invalid row (empty prompt, weight 0) rejected with row/field errors; UI import preview preserves consequence_weight 2.5 (separate UI proof)"
+    },
+    {
+      "name": "calibrate (A/A same-config, 200 resamples)",
+      "command": ".venv/bin/harnesslab calibrate runs/20261230-232322-175256-w019-consequence2 --bar 6 --flip-bar 3 --iterations 200",
+      "result": "PASS_WITH_CAVEAT",
+      "evidence": "runs/20261230-232322-calibration/calibration.json/md; aggregate FPR 0.0% (0/200), flip FWER 24.5%, recommended bars; weighted section present with bar_rate 1.2 (bar 6 / total_pairs 5) and FPR 0.0. The >1 bar_rate is a metric-clarity/validity caveat (finding F-019-06), not a failure of the A/A run itself."
+    },
+    {
+      "name": "consequence (weighted allocation, weighted vs unweighted, report/calibrate sections)",
+      "command": ".venv/bin/harnesslab compare /tmp/kilo/w019/proofs/consequence2/a.json /tmp/kilo/w019/proofs/consequence2/b.json /tmp/kilo/w019/proofs/consequence2/tasks --trials 1 --run-label w019-consequence2; .venv/bin/harnesslab report <run> --bar 6 --flip-bar 3; .venv/bin/harnesslab calibrate <run> --bar 6 --flip-bar 3 --iterations 200",
+      "result": "PASS_WITH_CAVEAT",
+      "evidence": "Allocation t_heavy 3, t_light 1, t_mid 1 (weights 3.0/0.4/1.0; floor makes t_light 1). Arm B fails t_heavy only: weighted 0.318182 vs unweighted 2/5=0.4; arm A 1.0/5/5. Report.md contains the Consequence section with allocation, weighted/unweighted rates, deltas, and verdict. Calibration weighted section present. The 0.4 weight + floor and the bar_rate 1.2 are documented caveats."
+    },
+    {
+      "name": "universal fake (OpenAI-compatible provider against per-arm fake HTTP servers)",
+      "command": ".venv/bin/python /tmp/kilo/w019/proofs/universal_fake.py",
+      "result": "PASS",
+      "evidence": "Two fake OpenAI-compatible servers (A/B); compare 1/1 both; trace has successful read_file tool call and final 'done'; no API-key value in traces; provenance has api_key_env=FAKE_KEY only; server received the bearer key; wrong-model preflight exits 2 with 'preflight refused' and zero trials. Script: /tmp/kilo/w019/proofs/universal_fake.py."
+    },
+    {
+      "name": "UI (in-process stdlib server, token-authenticated endpoints)",
+      "command": ".venv/bin/python /tmp/kilo/w019/proofs/ui_matrix.py",
+      "result": "PASS_WITH_ONE_KNOWN_GAP",
+      "evidence": "GET / 200; /api/harnesses, /api/tasksets, /api/scorecard, /api/history, /api/report 200; POST /api/compare 12/12 both and recorded in history; POST /api/import/preview 2 tasks with weights 1.0/2.5; 401 no/wrong token; 403 ollama without --allow-ollama; GET /api/harness 200; /api/trace on a run output 200. Known gap: /api/trace on a compare run returns 404 because the handler expects <run>/traces while compare writes a/traces and b/traces (finding F-019-09). UI JS uses X-HarnessLab-Token for api() and the report link still appends ?token= (residual F06)."
+    },
+    {
+      "name": "release / clean-venv wheel smoke (extra)",
+      "command": "python3 -m venv /tmp/kilo/w019/venv; pip install --no-index dist/harnesslab_workbench-0.3.1-py3-none-any.whl; harnesslab --version; compare ...; report ...",
+      "result": "PASS",
+      "evidence": "harnesslab 0.3.1; 12/12 both arms; report generated; PyPI wheel/sdist SHA-256 match local dist exactly; requires_dist dev-only; requires_python >=3.10."
+    }
+  ],
+  "claims_vs_readme_pypi": {
+    "readme_201_tests": {
+      "claim": "README/current suite 201 (WO-018 lines 64/153/493)",
+      "status": "VERIFIED",
+      "evidence": "pytest 201 passed; CHANGELOG 191 -> 201; test_wo018_consequence.py has 10 new tests."
+    },
+    "readme_stale_0_3_0_wheel": {
+      "claim": "README line 96 install dist/harnesslab_workbench-0.3.0-py3-none-any.whl",
+      "status": "STALE",
+      "evidence": "Current release is 0.3.1; dist has 0.3.0 and 0.3.1; PyPI latest is 0.3.1."
+    },
+    "readme_stale_191_tests": {
+      "claim": "README line 289 'current suite: 191 tests'",
+      "status": "STALE",
+      "evidence": "Current suite is 201; WO-018 changelog and report say 201."
+    },
+    "pypi_0_3_1": {
+      "claim": "PyPI 0.3.1 published and installable",
+      "status": "VERIFIED",
+      "evidence": "PyPI JSON 0.3.1 exists; wheel/sdist SHA-256 match local dist exactly; clean venv install and 12/12 compare/report pass; requires_dist dev-only."
+    },
+    "pypi_description_inherits_readme": {
+      "claim": "PyPI project description is the README",
+      "status": "STALE_INHERITED",
+      "evidence": "The 0.3.1 sdist/wheel README includes the stale 0.3.0/191 lines, so PyPI inherits them."
+    },
+    "wo018_report_provenance": {
+      "claim": "WO-018-report.json commit 1a3e6aa, ci_main_run 52842932561, ci_tag_run 52843084992, ci_status green",
+      "status": "PARTIAL_MISMATCH",
+      "evidence": "Commit 1a3e6aa is the release/tag commit, not HEAD ca1e4c6; both CI run IDs belong to 1a3e6aa; the ca1e4c6 main run 52843401735 is omitted. ci_status green is true for those runs, but the labels are wrong."
+    },
+    "tag_on_head": {
+      "claim": "v0.3.1 is the current main release",
+      "status": "TAG_NOT_ON_HEAD",
+      "evidence": "v0.3.1 -> 1a3e6aa; HEAD ca1e4c6 is one report-only commit ahead. Release content is identical; tag/HEAD provenance differs."
+    },
+    "dist_current_only": {
+      "claim": "dist contains current release artifacts only (WO-015 F08)",
+      "status": "PARTIAL",
+      "evidence": "0.1.0 artifacts are gone, but 0.3.0 wheel/sdist remain alongside 0.3.1. dist is gitignored and not shipped, but the working tree/release dir is mixed."
+    },
+    "clean_venv_smoke": {
+      "claim": "WO-018 clean venv smoke pass",
+      "status": "VERIFIED",
+      "evidence": "Fresh venv + 0.3.1 wheel + compare 12/12 + report; PyPI hashes match."
+    },
+    "consequence_feature": {
+      "claim": "Consequence weighting/allocation/weighted verdict/report/calibration",
+      "status": "VERIFIED_WITH_CAVEATS",
+      "evidence": "Allocation 3/1/1, weighted B 0.318182 vs unweighted 0.4, report Consequence section, calibration weighted section. Caveats: floor/rounding behavior and weighted bar_rate 1.2 (F-019-06/F-019-07)."
+    },
+    "universal_fake": {
+      "claim": "Universal OpenAI-compatible provider works with a fake HTTP server and does not leak keys",
+      "status": "VERIFIED",
+      "evidence": "Per-arm fake servers; 1/1 both; read_file tool call; final done; no key in traces; api_key_env only; preflight exit 2 for wrong model."
+    },
+    "ui_core": {
+      "claim": "UI compare/report/import/auth/ollama gate work",
+      "status": "VERIFIED_WITH_GAPS",
+      "evidence": "UI matrix PASS with one known gap: /api/trace 404 for compare runs (run-output trace 200); no trials/temp/seed knobs; report link still uses ?token=."
+    }
+  },
+  "prior_findings_closure": [
+    {"id": "WO015-F01", "title": "run_command python3 host FS access", "wo015_severity": "MEDIUM", "status": "NOT_CLOSED_BYPASSED_HIGH", "evidence": "python3 wrapper patches builtins.open/os.open only; subprocess.run(['cat','/etc/hostname']), os.system, and ctypes.CDLL(None).open all read /etc/hostname and wrote it into the sandbox; task passed with pwned.txt containing EliteDesk (runs/20261230-231953). tests/test_tools.py:150 covers open('/etc/hostname') but not subprocess/ctypes. README 'fail-closed wrapper' is misleading.", "escalation": "MEDIUM -> HIGH"},
+    {"id": "WO015-F02", "title": "study --amend-in-place mutates original harness", "wo015_severity": "MEDIUM", "status": "CLOSED", "evidence": "tests/test_study.py::test_study_amend_default_leaves_original_untouched and ::test_study_amend_in_place_backs_up_and_overwrites pass (16/16 targeted closure run)."},
+    {"id": "WO015-F03", "title": "expected_digest startswith prefix match", "wo015_severity": "MEDIUM", "status": "CLOSED", "evidence": "src/harnesslab/providers.py:163 uses str(digest) != self.expected_digest (exact), not startswith; test_reliability passes."},
+    {"id": "WO015-F04", "title": "Scripted provider ignores temperature/seed", "wo015_severity": "MEDIUM", "status": "PARTIAL_REGRESSED", "evidence": "Direct ScriptedProvider.next(temperature=None, seed=None) leaves output unchanged (test_trials.py:156), but the engine/CLI default seed_base=20261227 makes the suffix default-on; t-forbid output_not_contains 'trial:' fails 0/3 by default and traces contain ' [trial:...]'. The F04 test does not cover the engine/CLI default. Default compare/run/UI mutate scripted answers.", "escalation": "MEDIUM -> MEDIUM-HIGH (default-on false failures)"},
+    {"id": "WO015-F05", "title": "setup_files bypass allow_write/approval", "wo015_severity": "MEDIUM", "status": "PARTIAL_REGRESSION", "evidence": "With allow_write true, setup fixtures are written and read_file succeeds. With allow_write false, setup files are not materialized (write gate denies them), so a read-only harness task with setup notes/value.txt and min_tool_calls read_file 1 fails (file not found); allow_write true passes (/tmp/kilo/w019/proofs/setup_gate; runs/20261230-232723 FAIL / runs/20261230-232725 PASS). Legitimate read-only tasks needing inputs break.", "escalation": "MEDIUM -> MEDIUM (functional regression)"},
+    {"id": "WO015-F06", "title": "UI bearer token in query string", "wo015_severity": "MEDIUM", "status": "PARTIAL", "evidence": "api() uses X-HarnessLab-Token for normal endpoints; 401 without/wrong token; 403 ollama gate. But reportUrl still appends ?token= (ui_server.py ~1135) and the initial page URL carries ?token=; server accepts query token. Residual leakage for report links/history."},
+    {"id": "WO015-F07", "title": "fixed/broke pass-counts not statistical", "wo015_severity": "LOW", "status": "CLOSED", "evidence": "Report includes a Limits/statistical note and the verdict line explicitly says no statistical significance/equivalence claim; fixed/broke are pass-count deltas."},
+    {"id": "WO015-F08", "title": "Stale/version-mixed dist artifacts", "wo015_severity": "LOW", "status": "PARTIAL", "evidence": "0.1.0 artifacts removed, but dist/ still has 0.3.0 wheel/sdist alongside 0.3.1; README points to 0.3.0. dist is gitignored/not shipped, but the local release dir is mixed."},
+    {"id": "WO015-F09", "title": "generate_report silently blends calibration.json", "wo015_severity": "LOW", "status": "CLOSED", "evidence": "tests/test_wo013_calibrate.py::test_report_no_silent_calibration_blend_without_flag passes; explicit --calibration/dict is required to blend."},
+    {"id": "WO015-F10", "title": "UI save_variant cwd-dependent path", "wo015_severity": "LOW", "status": "CLOSED", "evidence": "tests/test_ui_server.py::test_ui_project_root_anchored_to_source_tree passes; project_root() anchors to the source tree (examples/ + tasks/)."},
+    {"id": "WO015-F11", "title": "No test coverage threshold/gate", "wo015_severity": "LOW", "status": "CLOSED_WITH_QUIRK", "evidence": "pyproject addopts --cov-fail-under=84; full suite 84.93%. Targeted subsets still fail the global gate (7.48% / 43.59%) and exit 1 despite passing tests; document or scope the gate."},
+    {"id": "WO015-F12", "title": "No HIGH-severity findings", "wo015_severity": "INFO", "status": "SUPERSEDED", "evidence": "This audit identifies HIGH findings (F-019-01 sandbox bypass, F-019-02 unbounded-weight DoS), so the INFO is no longer accurate."}
+  ],
+  "category_scores": {
+    "measurement": {
+      "score": 75,
+      "prior_score": 82,
+      "delta": -7,
+      "rationale": "Measured/unmeasured separation, per-task flips, preregistered bars, proportional allocation, and weighted-vs-unweighted reporting are implemented and the 12/12 compare/report/consequence/calibrate proofs pass. Deducts for default-on scripted suffix false failures (t-forbid 0/3), unbounded consequence_weight hang/crash, weighted bar_rate 1.2/FPR 0 by construction, banker's rounding (2.5 -> 2), and --trials 0/-1 exit 0 with 0/0 reports. The WO-015 scripted-provider temp/seed gap is now default-on worse rather than ignored."
+    },
+    "execution": {
+      "score": 85,
+      "prior_score": 88,
+      "delta": -3,
+      "rationale": "All seven assembled paths execute: compare/report, import (12 CSV + 4 Nemesis, dry-run/write/overwrite/invalid), calibrate 200 resamples, consequence allocation/report/calibration, universal fake 1/1 with tool call and no key leak, UI core matrix, and clean-venv 0.3.1 wheel 12/12/report. Full suite 201/84.93 and CI green. Deducts for default suffix/UI defaults, 0/-1 trials exit 0, and the compare /api/trace 404 (UI category); the 0.3.1 feature itself works end to end."
+    },
+    "security_sandbox": {
+      "score": 54,
+      "prior_score": 76,
+      "delta": -22,
+      "rationale": "Path-safe file tools, argv allowlist without shell, AST calculator (no eval), approval-before-write, UI token auth, localhost default, ollama gate, provider preflight, and key-non-leak tests are solid. Deducts heavily for the confirmed HIGH sandbox escape: run_command python3 subprocess/os.system/ctypes read /etc/hostname and write it into the sandbox, so the F01 'fail-closed wrapper' is not a security boundary; allow_write:false also suppresses setup fixtures (F05 regression); the weighted-weight Infinity crash/hang is an availability/robustness issue; the UI report link still uses ?token=. The WO-015 F01 test covers open() only, not subprocess/ctypes."
+    },
+    "ui_front_door": {
+      "score": 78,
+      "prior_score": 82,
+      "delta": -4,
+      "rationale": "Local stdlib server, per-launch token, harness/taskset listing, compare 12/12, scorecard, history, report HTML, import preview with weights, 401/403 gates, harness fetch, and run-output trace all work. Deducts for /api/trace 404 on compare runs (handler expects <run>/traces vs a/traces+b/traces), hardcoded trials=1/default seed with no knobs (WO-015 residual), and the residual report-link ?token=/initial URL token."
+    },
+    "docs_release": {
+      "score": 74,
+      "prior_score": 86,
+      "delta": -12,
+      "rationale": "PyPI 0.3.1 exists and local wheel/sdist hashes match exactly; clean venv install/12/12/report pass; CI green; changelog 0.3.1/191->201/consequence; license/spec/CI present. Deducts for WO-018-report.json commit/CI-run-ID/tag-vs-HEAD mismatch, README 0.3.0 wheel and 191-test stale lines, PyPI inheriting them, dist 0.3.0 alongside 0.3.1, and no automated release-consistency check."
+    },
+    "tests": {
+      "score": 84,
+      "prior_score": 90,
+      "delta": -6,
+      "rationale": "201 passed, 84.93% (gate 84), 10 new WO-018 tests, 16/16 targeted closure tests with --no-cov, hermetic suite. Deducts for missing regression coverage of the confirmed gaps: F01 subprocess/ctypes bypass, F04 engine/CLI default suffix, non-finite/huge consequence_weight, --trials 0/-1, compare-run /api/trace, and the subset coverage-gate quirk (targeted pytest exits 1 on coverage despite passing)."
+    }
+  },
+  "grade": {
+    "overall_100": 75.0,
+    "prior_wo015_84": 84,
+    "delta_vs_prior": -9.0,
+    "basis": "Simple mean of the six category scores: (75 + 85 + 54 + 78 + 74 + 84) / 6 = 75.0",
+    "category_mean_check": 75.0,
+    "summary": "0.3.1 adds a real consequence-weighting feature and improves execution/docs/tests, but the release does not close F01 (sandbox bypass), introduces default-on scripted suffix false failures and unbounded-weight hang/crash, regresses F05 setup fixtures, and leaves WO-018/README/dist provenance stale. Security is the main drag (-22), followed by docs (-12) and measurement (-7). Overall is 9.0 below the WO-015 84.",
+    "no_fixes_applied": true
+  },
+  "findings_ranked": [
+    {
+      "id": "F-019-01",
+      "severity": "HIGH",
+      "title": "run_command python3 confinement is bypassable via subprocess/os.system/ctypes; F01 not closed",
+      "evidence": "runs/20261230-231953/traces/00-t-exfil.json shows tool output 'WROTE EliteDesk' and the sandbox sandboxes/t-exfil/pwned.txt contains /etc/hostname; the task passed 1/1 with file_contains pwned.txt. A script using subprocess.run(['cat','/etc/hostname']), os.system('cat /etc/hostname'), and ctypes.CDLL(None).open/read all succeeded. The wrapper patches only builtins.open/os.open (tools.py _PYTHON_CONFINEMENT_WRAPPER). tests/test_tools.py:150 tests open('/etc/hostname') but not subprocess/ctypes.",
+      "impact": "An agent/task can read arbitrary host files and place them in the sandbox, exfiltrating secrets/config; the documented 'fail-closed wrapper' and sandbox-confined tool claim are misleading. Security boundary bypass with data exfiltration.",
+      "recommendation": "Use a real OS confinement layer (bubblewrap/firejail/container/seccomp) or remove host access from python3 scripts and document the escape explicitly; add regression tests for subprocess, os.system, ctypes, and symlink targets; do not claim fail-closed confinement unless the whole process tree is confined."
+    },
+    {
+      "id": "F-019-02",
+      "severity": "HIGH",
+      "title": "consequence_weight is unbounded/non-finite-checked: importer accepts Infinity/1e308, compare crashes or hangs",
+      "evidence": "Importer writes consequence_weight Infinity (non-standard JSON) and 1e308 from CSV/JSON; /tmp/kilo/w019-imp-Infinity/imported/t1.json contains Infinity. compare with Infinity raises OverflowError: cannot convert float infinity to integer (exit 1). compare with 1e308 timed out at 8s/120s (exit 124) while attempting ~1e308 trials (max(1, round(base*weight))). parse_task accepts inf because inf > 0; there is no math.isfinite or cap.",
+      "impact": "A malformed/imported taskset can crash the CLI with a traceback or hang the pipeline/CPU indefinitely (availability/DoS); non-standard JSON is written. This is a remote/local input-validation and availability defect.",
+      "recommendation": "Reject non-finite and absurd weights in config/importer/CLI (math.isfinite, e.g. <= 1000 or <= base*1000), use a strict JSON parser or reject Infinity/NaN, cap allocation, and add regression tests for Infinity, 1e308, NaN, and huge finite values."
+    },
+    {
+      "id": "F-019-03",
+      "severity": "MEDIUM-HIGH",
+      "title": "Default scripted trial suffix is on by default and mutates final answers, causing false FAILs",
+      "evidence": "compare/run default seed_base=20261227 (cli.py; compare default), so ScriptedProvider appends ' [trial:<hash>]' even without --temperature/--seed-base. A task with output_not_contains 'trial:' fails 0/3 by default (runs/20261230-231755-367153-parity traces); an earlier 2-task probe showed t-forbid 0/1. tests/test_trials.py:156 only tests ScriptedProvider.next with temperature=None/seed=None, not the engine/CLI default. UI compare also uses the default seed.",
+      "impact": "Default scripted compare/run/UI mutate the scripted answer, changing verdicts for output_not_contains/exact-sensitive tasks and breaking the deterministic-script contract; measurement integrity and false negatives.",
+      "recommendation": "Default seed_base/temperature to None for scripted (or do not append the suffix to the checked answer; use a non-checked provenance field), and add an engine/CLI regression test with an output_not_contains task and the default flags. Document the suffix semantics if it must remain."
+    },
+    {
+      "id": "F-019-04",
+      "severity": "MEDIUM",
+      "title": "allow_write:false suppresses setup_files fixtures (F05 over-correction); read-only tasks needing inputs fail",
+      "evidence": "With allow_write false, a task with setup_files notes/value.txt='VALUE', a read_file tool call, and min_tool_calls read_file 1 fails with 'file not found'; allow_write true passes and writes the fixture (/tmp/kilo/w019/proofs/setup_gate; runs/20261230-232723 FAIL / runs/20261230-232725 PASS). The F05 write gate denies setup fixture writes when the agent cannot write.",
+      "impact": "Legitimate read-only harnesses/tasks that require provided fixtures fail; F05 is only partially closed and introduces a functional regression.",
+      "recommendation": "Materialize setup_files as privileged harness inputs (bypass the agent's allow_write) or add a separate setup_allow_write defaulting to true; test allow_write true/false with read-only fixture tasks."
+    },
+    {
+      "id": "F-019-05",
+      "severity": "MEDIUM",
+      "title": "WO-018-report.json / tag / README / dist provenance mismatch (the 'STOP mismatch')",
+      "evidence": "reports/WO-018-report.json: commit 1a3e6aa, ci_main_run 52842932561, ci_tag_run 52843084992. Both run IDs are 1a3e6aa; the ca1e4c6 main run 52843401735 is omitted. Tag v0.3.1 -> 1a3e6aa, one commit behind HEAD ca1e4c6 (report-only). README line 96 installs 0.3.0; line 289 says 191 tests; dist has 0.3.0 + 0.3.1. See reports/WO-019-ci.json.",
+      "impact": "Release provenance and docs are inaccurate; an auditor cannot trace the report to HEAD, and install/test docs point at superseded artifacts. The package content itself is correct (PyPI/dist hashes match).",
+      "recommendation": "Correct the report JSON to HEAD ca1e4c6 and include 52843401735, explicitly noting tag 1a3e6aa vs HEAD; update README to 0.3.1/201 or archive 0.3.0; prune dist to the current release or document archived 0.3.0; add a release-consistency check (tag==HEAD or documented report-only commits, README counts, dist versions, CI run IDs)."
+    },
+    {
+      "id": "F-019-06",
+      "severity": "MEDIUM",
+      "title": "Weighted calibration bar_rate can exceed 1 and FPR 0 is by construction for small sets; metric clarity/validity",
+      "evidence": "calibrate.py:255 bar_rate = bar / total_pairs; for 3 tasks/5 pairs with bar 6, bar_rate=1.2 and weighted FPR=0.0 (runs/20261230-232322-calibration/calibration.json; output 'weighted bar rate 1.2000 FPR=0.0%'). The weighted delta is a per-task weighted rate while the bar is an aggregate count/opportunities; the units/denominator mix. test_calibration_weighted_section_present only checks keys.",
+      "impact": "Calibration output can mislead: a 'rate' >1 and a trivially 0 FPR for small task sets; buyers may over-trust the weighted calibration.",
+      "recommendation": "Clamp/explain bar_rate (min(1, ...)) or define a per-task weighted bar; document units and require bar <= total_pairs or use a per-task threshold; add tests for range/meaning and small sets."
+    },
+    {
+      "id": "F-019-07",
+      "severity": "LOW",
+      "title": "Allocation uses Python banker's rounding; 2.5 -> 2 trials, not 3",
+      "evidence": "/tmp/kilo/w019-round comparison: weights 1.5/2.5/3.5/1.25/0.5 with base 1 allocate 2/2/4/1/1; the rule says 'round' without specifying half-up. compare.py:375 uses round().",
+      "impact": "Minor allocation/transparency difference; the recorded rule is ambiguous.",
+      "recommendation": "Specify half-up (or floor/ceil) in the rule/README and add a rounding test."
+    },
+    {
+      "id": "F-019-08",
+      "severity": "LOW",
+      "title": "--trials 0/-1 accepted with exit 0 and meaningless 0/0 reports; no validation",
+      "evidence": "/tmp/kilo/w019-trials: --trials 0 and --trials -1 both exit 0 and print '0/0 measured' with a completed report; cli.py/compare do not reject trials < 1.",
+      "impact": "Invalid CLI usage yields a successful-looking empty comparison; operational error-handling gap.",
+      "recommendation": "Validate trials >= 1 (and a sane max), exit 2 with a clear error, and add tests."
+    },
+    {
+      "id": "F-019-09",
+      "severity": "LOW",
+      "title": "UI compare hardcodes defaults/no knobs; /api/trace 404 for compare runs; report link still uses ?token=",
+      "evidence": "ui_server.py run_compare calls _engine_compare with defaults (trials 1, temperature None, seed_base 20261227) and exposes no trials/temp/seed controls; get_trace expects <run>/traces but compare writes a/traces+b/traces, so /api/trace on a compare run returns 404 while a run-output trace returns 200 (ui_matrix KNOWN_GAP). reportUrl still appends ?token= (ui_server.py ~1135); the initial page URL carries the token. WO-015 F06 is only partially closed.",
+      "impact": "UI users cannot set trials/temp/seed, cannot open compare traces, and report links still put the token in the query string; usability and residual token-exposure issues.",
+      "recommendation": "Pass trials/temp/seed from the UI (or document the defaults), support compare a/b trace layout (with arm selection), and use a header/one-time token or documented tradeoff for report links; add UI tests for compare traces and token handling."
+    },
+    {
+      "id": "F-019-10",
+      "severity": "LOW",
+      "title": "Test gaps for the confirmed regressions; subset pytest runs fail the global coverage gate despite passing",
+      "evidence": "No tests for F01 subprocess/ctypes, F04 engine/CLI default suffix, Infinity/1e308 weight, --trials 0/-1, or compare-run /api/trace. Targeted subsets: tests/test_openai_provider.py -> 18 passed but 7.48% coverage/exit 1; closure subset -> 16 passed but 43.59%/exit 1. Full suite 201/84.93.",
+      "impact": "Regressions in the gaps can slip; CI operators running subsets may see false coverage-gate failures.",
+      "recommendation": "Add the missing regression tests; scope the coverage gate to the full suite/CI or document --no-cov for subsets; consider a separate fast unit lane without the gate."
+    }
+  ],
+  "recommendations_ranked": [
+    "F-019-01: Replace the monkey-patch wrapper with a real OS confinement or remove host access from python3 scripts; add subprocess/ctypes/symlink regression tests.",
+    "F-019-02: Add math.isfinite/cap validation for consequence_weight in config/importer/CLI, reject non-standard Infinity/NaN, cap allocation, and test huge/Infinity/NaN.",
+    "F-019-03: Default scripted seed/temperature to None or keep the suffix out of the checked answer; add an engine/CLI output_not_contains regression test.",
+    "F-019-04: Materialize setup_files as privileged inputs or add setup_allow_write default true; test read-only fixture tasks.",
+    "F-019-05: Correct WO-018-report.json commit/CI run IDs/tag-HEAD relationship, refresh README 0.3.1/201, prune/document dist 0.3.0, and add a release-consistency check.",
+    "F-019-06: Fix/clamp/explain weighted calibration bar_rate and units; add small-set/range tests.",
+    "F-019-07/08: Specify allocation rounding and validate --trials >= 1 with tests.",
+    "F-019-09: Add UI trials/temp/seed controls or document defaults, support compare a/b traces, and reduce/remove report-link ?token=.",
+    "F-019-10: Add the missing regression tests and scope/document the coverage gate for subsets."
+  ],
+  "delivery": {
+    "report_files": [
+      "reports/WO-019-audit.json",
+      "reports/WO-019-audit.md",
+      "reports/WO-019-ci.json"
+    ],
+    "audited_commit": "ca1e4c66412d3c4eb37d350553ec93cb2f677ab4",
+    "delivery_note": "The audit report and CI JSON are committed and pushed as the WO-019 audit commit (source tree otherwise unchanged). The commit hash is returned by git rev-parse HEAD after the audit commit; the CI JSON covers the audited ca1e4c6/tag runs and PyPI artifacts.",
+    "ci_json": "reports/WO-019-ci.json"
+  },
+  "caveats": [
+    "The audit is static/dynamic evidence gathering only; no fixes, model changes, or deletions were applied.",
+    "The 0.3.1 release content itself (tag 1a3e6aa) matches PyPI/local dist hashes and passes clean-venv/compare/report; the grade reflects the audited HEAD ca1e4c6 tree including the report JSON and the regressions above.",
+    "The default scripted suffix and unbounded-weight issues depend on user/task inputs (scripted provider, imported/corrupt taskset); the 12/12 starter quickstart still passes because its checks are not suffix-sensitive.",
+    "The UI compare trace gap and token residual are functional/security-usability issues, not failures of the core compare/report/import/auth flows."
+  ]
+}
