@@ -3,10 +3,12 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "harnesslab"
+name = "harnesslab-workbench"
 version = "0.1.0"
 description = "Local workbench for harness engineering: define a harness, run tasks through it, compare versions."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = []
 authors = [
@@ -16,6 +18,7 @@ keywords = ["llm", "agents", "harness", "evaluation", "benchmarking", "workbench
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -24,6 +27,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Testing",
 ]
+
+[project.urls]
+Homepage = "https://pypi.org/project/harnesslab-workbench/"
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "build>=1.0"]

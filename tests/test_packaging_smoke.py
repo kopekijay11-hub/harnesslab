@@ -41,11 +41,41 @@ def test_pyproject_metadata_and_version_match():
     with open(pyproject_path, "rb") as fh:
         data = tomllib.load(fh)
     proj = data["project"]
-    assert proj["name"] == "harnesslab"
-    assert proj["version"] == harnesslab.__version__
+    assert proj["name"] == "harnesslab-workbench"
+    assert proj["version"] == harnesslab.__version__ == "0.1.0"
+    assert proj["license"] == "MIT"
+    assert proj["license-files"] == ["LICENSE"]
     assert proj["scripts"]["harnesslab"] == "harnesslab.cli:main"
     assert proj["dependencies"] == []
-    assert "license" not in proj  # operator must choose license explicitly
+    assert len(proj["classifiers"]) >= 5
+    urls = proj.get("urls", {})
+    assert urls
+    placeholder_tokens = ("example.com", "your_", "placeholder", "todo", "tbd", "changeme", "<", ">")
+    for label, url in urls.items():
+        assert isinstance(url, str) and url.startswith("https://"), f"invalid url for {label}: {url!r}"
+        lowered = url.lower()
+        for token in placeholder_tokens:
+            assert token not in lowered, f"placeholder token {token!r} found in {label}: {url!r}"
+
+
+def test_license_and_ci_workflow_present():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "LICENSE"), encoding="utf-8") as fh:
+        license_text = fh.read()
+    assert "MIT License" in license_text
+    assert "Joshua Normandin" in license_text
+
+    ci_path = os.path.join(root, ".github", "workflows", "ci.yml")
+    with open(ci_path, encoding="utf-8") as fh:
+        ci_text = fh.read()
+    assert "pytest" in ci_text
+
+
+def test_readme_install_quickstart():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "README.md"), encoding="utf-8") as fh:
+        readme_text = fh.read()
+    assert "pip install harnesslab-workbench" in readme_text
 
 
 def test_cli_help_and_version_flags():

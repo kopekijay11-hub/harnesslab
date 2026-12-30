@@ -66,15 +66,22 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
 
 HarnessLab has **zero runtime dependencies** outside the Python standard library (Python 3.10+).
 
-### Option 1: Install from a built wheel (clean environment)
+### Option 1: Install from PyPI
+
+```bash
+pip install harnesslab-workbench
+harnesslab --help
+```
+
+### Option 2: Install from a built wheel (clean environment)
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install dist/harnesslab-0.1.0-py3-none-any.whl
+.venv/bin/pip install dist/harnesslab_workbench-0.1.0-py3-none-any.whl
 .venv/bin/harnesslab --help
 ```
 
-### Option 2: Editable development install (from a local checkout)
+### Option 3: Editable development install (from a local checkout)
 
 ```bash
 python3 -m venv .venv
