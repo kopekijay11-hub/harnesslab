@@ -1,0 +1,265 @@
+{
+  "work_order": "WO-015",
+  "title": "HarnessLab full graded audit + recommendations",
+  "auditor": "Kilo",
+  "audit_type": "audit_only_no_fixes_no_model_no_deletions",
+  "commit": "8ef4ef6",
+  "branch": "main",
+  "version": "0.2.0",
+  "audit_date_utc": "2026-12-30T05:29:38Z",
+  "working_directory": "/home/kopek/harnesslab",
+  "test_count": 159,
+  "test_result": "159 passed",
+  "scope_note": "Audit only. No source fixes, no model changes, no deletions performed. Report artifact only.",
+  "grade_overall_100": 84,
+  "grade_basis": "Simple mean of six category scores; each category scored /100 against its stated hard rules and assembled-path evidence.",
+  "category_scores": {
+    "measurement": {
+      "score": 82,
+      "rationale": "Measured/unmeasured separation with denominators everywhere; least-favourable fill for missing trials; per-task flip table; A/A calibration with empirical FPR; pre-registered bars. Deducts because scripted provider ignores temperature/seed (providers.py:50-51) so --trials/--temperature/--seed-base add no variance for the default path, and fixed/broke compares pass-counts not statistical significance (compare.py:521-526). Digest gate uses startswith prefix match (providers.py:140)."
+    },
+    "execution": {
+      "score": 88,
+      "rationale": "run/compare/scorecard/capture/import/study/report/calibrate/ui all execute end-to-end; all five assembled-path proofs PASS; fail-fast, resume, probe gate, digest gate, and artifact bundling (zip+sha256+verify) implemented. Deducts because study requires nvidia-smi/GPU by default (CPU-only EliteDesk needs --allow-no-gpu) and UI compare cannot set trials/temperature/seed (ui_server.py:283-293)."
+    },
+    "security_sandbox": {
+      "score": 76,
+      "rationale": "Symlink-safe realpath confinement; path escapes fail closed and are recorded; argv allowlist with no shell; calculator uses ast (no eval()); approval-before-write gate; UI token auth; localhost-only default; --allow-remote and --allow-ollama opt-in gates. Deducts because run_command python3 scripts execute with normal host FS access (tools.py:138, cwd=sandbox.root but open() reaches host) — documented as 'not an OS sandbox' but contradicts a strict 'sandbox-confined' buyer expectation; no TOCTOU hardening between resolve and open; setup_files written directly bypassing allow_write/approval (runner.py:23-33); UI bearer token travels in query string (ui_server.py:77-80, JS:822-824). No HIGH-severity finding; product is explicit about its sandbox limits."
+    },
+    "ui_front_door": {
+      "score": 82,
+      "rationale": "Local stdlib http.server front door; per-launch random token; harness/taskset listing; compare; scorecard; history; trace; one-page report HTML; capture; variant builder; customer import; ollama gate (403 without --allow-ollama). Deducts because UI compare hardcodes default trials/temp/seed (ui_server.py:289); PAGE_HTML marked 'Part 1 stub' in source comment though functionally complete; token in query string logged by browsers/proxies."
+    },
+    "docs_release": {
+      "score": 86,
+      "rationale": "README, CHANGELOG, HARNESSLAB-SPEC.md, per-WO reports (WO-001..013), MIT license, CI workflow, version 0.2.0 aligned across pyproject/__init__/wheel metadata, zero runtime dependencies, PyPI badge + install quickstart present. Deducts because dist/ mixes stale harnesslab-0.1.0 and harnesslab_workbench-0.1.0 wheels alongside 0.2.0 (two dist names, version-mixed release artifacts) and PyPI publication status cannot be confirmed offline (badge is an unverified claim offline)."
+    },
+    "tests": {
+      "score": 90,
+      "rationale": "159 tests all pass; hermetic suite (tmp dirs only; Ollama faked; no external corpus; acceptance network limited to in-process localhost UI server); test files cover all major modules (cli, compare, config, loop, runner, sandbox, tools, scorecard, capture, import, report, study, ui). Deducts because no coverage threshold/gate is enforced and several branches lack direct assertions (ollama health-check fail path, resume identity mismatch, report auto-calibration blend)."
+    }
+  },
+  "assembled_path_proofs": [
+    {
+      "name": "scripted compare (bare vs guarded, starter, 1 trial)",
+      "command": "harnesslab compare examples/bare.json examples/guarded.json tasks/starter --trials 1 --seed-base 20261227 --run-label audit-compare",
+      "result": "PASS",
+      "evidence": "guarded passed 12/12 measured, bare passed 12/12 measured, fixed 0 broke 0; runs/20261230-053109-159194-audit-compare/comparison.json written"
+    },
+    {
+      "name": "one-page report (md + html)",
+      "command": "harnesslab report runs/20261230-053109-159194-audit-compare --bar 6 --flip-bar 3",
+      "result": "PASS",
+      "evidence": "Verdict: no-evidence (delta B-A = 0, bar +/-6); report.md and report.html generated with verdict, method, limits, provenance"
+    },
+    {
+      "name": "import-tasks (customer CSV) + import-nemesis (battery JSON)",
+      "command": "harnesslab import-tasks examples/customer-tasks-sample.csv --out /tmp/kilo/audit-import-csv ; harnesslab import-nemesis examples/nemesis-battery-sample.json --out /tmp/kilo/audit-import-nemesis (dry-run and write both verified)",
+      "result": "PASS",
+      "evidence": "12 customer tasks validated + written; 4 Nemesis cases validated + written; deterministic sensors synthesized; overwrite refused"
+    },
+    {
+      "name": "calibrate (A/A same-config, 200 resamples)",
+      "command": "harnesslab calibrate --aa examples/bare.json tasks/starter --trials 3 --iterations 200 --out /tmp/kilo/audit-calibrate",
+      "result": "PASS",
+      "evidence": "bar +/-6 FPR=0.0% (0/200); flip >=3 FWER=0.0%; recommended <=5% FPR bars +/-1 agg, >=1 flip; calibration.json/md written"
+    },
+    {
+      "name": "UI curl (in-process http.server, token-authenticated endpoints)",
+      "command": "make_server('127.0.0.1',8799,token,False); curl-equivalent GET/POST /api/harnesses, /api/tasksets, /api/scorecard, /api/compare, /api/history",
+      "result": "PASS",
+      "evidence": "UI_CURL_PROOF: PASS; all endpoints HTTP 200 with JSON bodies; compare run recorded in history"
+    },
+    {
+      "name": "capture (FAIL -> eval case)",
+      "command": "harnesslab run <fail-harness> <fail-taskset> ; harnesslab capture <run_dir> cap-fail --out /tmp/kilo/cap-out",
+      "result": "PASS",
+      "evidence": "captured cap-fail (original verdict FAIL) -> /tmp/kilo/cap-out/cap-fail-captured-20261230.json; PASS and UNMEASURED refused; dedupe enforced"
+    }
+  ],
+  "corpus_absent_hermetic": {
+    "verified": true,
+    "basis": "159/159 tests pass; tests use tmp directories only; OllamaProvider is exercised only with fakes/monkeypatches (no real Ollama); no external corpus or network dependency in acceptance (network limited to in-process localhost UI server in test_ui_server/test_packaging_smoke); pytest -q green in 11.11s."
+  },
+  "claims_vs_readme_pypi": {
+    "zero_runtime_dependencies_python_310_plus": { "claim": "README quickstart", "verified": true, "evidence": "pyproject.toml dependencies = []; classifiers Python 3.10..3.14" },
+    "one_hundred_fifty_nine_tests": { "claim": "README + repo state", "verified": true, "evidence": "pytest collects 159, all pass; commit message WO-014.1 updated test count 150 -> 159" },
+    "starter_task_set_exactly_12": { "claim": "README + spec", "verified": true, "evidence": "tasks/starter/ contains exactly 12 task JSON files" },
+    "hermetic_suite_no_network_no_ollama_no_corpus": { "claim": "README", "verified": true, "evidence": "grep of test sources finds no external network/Ollama/corpus usage; Ollama faked only" },
+    "calculator_safe_ast_never_eval": { "claim": "README", "verified": true, "evidence": "src/harnesslab/tools.py:188-197 uses ast.parse mode='eval', never eval()" },
+    "run_command_no_shell_allowlist": { "claim": "README", "verified": true, "evidence": "src/harnesslab/tools.py:101-136 argv allowlist (ls,cat,echo,python3), subprocess without shell=True" },
+    "ollama_opt_in_require_allow_ollama_in_ui": { "claim": "README", "verified": true, "evidence": "src/harnesslab/ui_server.py:116-127 require_not_ollama 403 unless --allow-ollama; CLI defaults provider None (scripted)" },
+    "sandbox_confined_file_tools_path_escape_fails_closed": { "claim": "README/spec", "verified": true, "evidence": "src/harnesslab/sandbox.py:34-44 symlink-safe realpath; tools.py path_escape events recorded" },
+    "pip_install_harnesslab_workbench_pypi": { "claim": "README badge + quickstart", "verified": "offline_unconfirmed", "evidence": "dist/harnesslab_workbench-0.2.0 wheel metadata Name: harnesslab-workbench, Version: 0.2.0; PyPI live publication could not be confirmed without network; badge is a claim" },
+    "exactly_159_tests_matches_readme": { "claim": "README says 159 tests", "verified": true, "note": "No mismatch found; README/test-count/spec are consistent at commit 8ef4ef6" },
+    "release_artifact_version_mix": { "claim": "README implies current 0.2.0 release", "verified": "partial_gap", "evidence": "dist/ also contains stale harnesslab-0.1.0 and harnesslab_workbench-0.1.0 wheels/sdts alongside 0.2.0; two dist names (harnesslab vs harnesslab-workbench) create install ambiguity" }
+  },
+  "findings": [
+    {
+      "id": "WO015-F01",
+      "severity": "MEDIUM",
+      "title": "run_command python3 scripts run with normal host filesystem access (not an OS sandbox)",
+      "file_line": "src/harnesslab/tools.py:138",
+      "detail": "subprocess.run(args, cwd=sandbox.root) for python3 confines cwd but the in-sandbox script can open() any host path (e.g. /etc/passwd, env). Documented in tools.py docstring and README ('not an OS sandbox'), but buyers assuming OS-level sandbox confinement will be misled. Highest-severity sandbox gap.",
+      "recommendation": "Either add a real OS confinement layer (seccomp/bubblewrap/container) for python3 scripts or make the host-FS leakage prominent in docs and the UI so buyers do not assume OS sandboxing."
+    },
+    {
+      "id": "WO015-F02",
+      "severity": "MEDIUM",
+      "title": "study --amend-in-place mutates the user's original harness config file",
+      "file_line": "src/harnesslab/study.py:292-293",
+      "detail": "_write_amended_config(src_path, src_path, str(actual)) overwrites the caller's harness JSON with the recorded digest. Destructive mutation of user input behind an opt-in flag; no confirmation/backup.",
+      "recommendation": "Write amended configs only to study_root/amended-configs by default; require an explicit, confirmed --amend-in-place and back up the original before overwriting."
+    },
+    {
+      "id": "WO015-F03",
+      "severity": "MEDIUM",
+      "title": "expected_digest verified with startswith prefix match, not exact",
+      "file_line": "src/harnesslab/providers.py:140",
+      "detail": "if not digest or not str(digest).startswith(self.expected_digest): accept. A truncated/weak expected prefix can match a different model, weakening the digest gate for paid real-model studies.",
+      "recommendation": "Switch to exact (or full-sha256) digest equality for verification; treat prefix matching as advisory only."
+    },
+    {
+      "id": "WO015-F04",
+      "severity": "MEDIUM",
+      "title": "Scripted provider ignores temperature/seed; --trials adds no variance on the default path",
+      "file_line": "src/harnesslab/providers.py:50-51",
+      "detail": "ScriptedProvider.next comment: 'context/temp/seed ignored by design'. --trials/--temperature/--seed-base are accepted by the CLI but are no-ops for scripted runs, so the per-trial table repeats identical results and measurement richness is overstated.",
+      "recommendation": "Document that trials/temperature/seed only affect ollama runs, or introduce deterministic per-trial variance for scripted so trial counts are meaningful."
+    },
+    {
+      "id": "WO015-F05",
+      "severity": "MEDIUM",
+      "title": "Task setup_files written directly, bypassing allow_write and the approval gate",
+      "file_line": "src/harnesslab/runner.py:23-33",
+      "detail": "_setup_files opens files with open(resolved, 'w') without consulting harness.permissions.allow_write or approval_before_write, and outside the write_file tool/approval path.",
+      "recommendation": "Mediate setup file writes through the same sandbox/permission/write tool path, or document setup_files as privileged harness fixtures exempt from agent write gates."
+    },
+    {
+      "id": "WO015-F06",
+      "severity": "MEDIUM",
+      "title": "UI bearer token transmitted in query string as well as header",
+      "file_line": "src/harnesslab/ui_server.py:77-80 and PAGE_HTML JS ~822-824",
+      "detail": "_extract_token reads ?token= from query; the JS appends token= to every fetch URL. Query strings may be logged by proxies, browsers, and server access logs.",
+      "recommendation": "Prefer the X-HarnessLab-Token header only and stop emitting ?token= in fetch URLs; add a note that access logs may capture the token."
+    },
+    {
+      "id": "WO015-F07",
+      "severity": "LOW",
+      "title": "compare fixed/broke uses pass-counts across trials, not a statistical test",
+      "file_line": "src/harnesslab/compare.py:521-526",
+      "detail": "fixed = b_passed > a_passed, broke = a_passed > b_passed; no significance/equivalence claim (limits acknowledge this), but buyers may over-read small deltas as meaningful improvements.",
+      "recommendation": "Add an explicit 'not statistically significant' note to the verdict when trials are small, and surface the A/A calibration FPR alongside the verdict."
+    },
+    {
+      "id": "WO015-F08",
+      "severity": "LOW",
+      "title": "Stale/version-mixed release artifacts in dist/",
+      "file_line": "dist/ (release artifacts)",
+      "detail": "dist/ contains harnesslab-0.1.0, harnesslab_workbench-0.1.0, and harnesslab_workbench-0.2.0 wheels/sdts. Two dist names and mixed versions confuse pip install and the PyPI/badge claim.",
+      "recommendation": "Prune dist/ to the current 0.2.0 harnesslab-workbench artifacts only and keep a single canonical dist name."
+    },
+    {
+      "id": "WO015-F09",
+      "severity": "LOW",
+      "title": "generate_report silently auto-blends calibration.json from the comparison dir",
+      "file_line": "src/harnesslab/report.py:212-218",
+      "detail": "If calibration.json happens to sit in the compare dir, the one-page report's Limits section incorporates it without an explicit flag, blending unrelated calibration data into the report.",
+      "recommendation": "Require an explicit --calibration flag (no silent auto-discovery), or mark auto-loaded calibration clearly in the report."
+    },
+    {
+      "id": "WO015-F10",
+      "severity": "LOW",
+      "title": "UI save_variant derives output path from os.curdir (cwd-dependent)",
+      "file_line": "src/harnesslab/ui_server.py:40-41 and 241",
+      "detail": "project_root() = os.path.abspath(os.curdir); variants are written relative to wherever the UI is launched, potentially outside the intended repo.",
+      "recommendation": "Anchor project_root() to the package/source tree location rather than cwd, or document the launch-directory requirement."
+    },
+    {
+      "id": "WO015-F11",
+      "severity": "LOW",
+      "title": "No test coverage threshold/gate enforced",
+      "file_line": "tests/ (absence of coverage config)",
+      "detail": "159 tests pass but there is no coverage requirement; branches such as ollama health-check failure, resume identity mismatch, and report auto-calibration lack direct assertions.",
+      "recommendation": "Add a coverage gate (e.g. coverage fail-under) and targeted tests for the unasserted branches."
+    },
+    {
+      "id": "WO015-F12",
+      "severity": "INFO",
+      "title": "No HIGH-severity findings identified",
+      "file_line": "n/a",
+      "detail": "No unauthenticated RCE, silent sandbox escape, credential leakage in source, or auth bypass found. Security controls (allowlist, no shell, no eval, token auth, localhost default, opt-in ollama) are present and explicit.",
+      "recommendation": "Maintain this posture; treat F01/F02/F03 as the priority hardening backlog."
+    }
+  ],
+  "recommendations_ranked_by_revenue_buyer_value": [
+    {
+      "rank": 1,
+      "priority": "P0",
+      "recommendation": "Close the host-FS sandbox gap (F01): add real OS confinement for run_command python3 or prominently disclaim OS sandboxing",
+      "buyer_value_reason": "Protects buyer data and trust; the #1 blocker for enterprise/paid adoption where buyers assume OS-level sandboxing. Direct revenue enablement.",
+      "file_line": "src/harnesslab/tools.py:138"
+    },
+    {
+      "rank": 2,
+      "priority": "P0",
+      "recommendation": "Make compare verdicts statistically defensible (F07): add significance/confidence language and surface A/A calibration FPR with the verdict",
+      "buyer_value_reason": "Buyers pay for trustworthy A/B conclusions, not raw counts; prevents over-reading noise as improvement. Differentiator vs naive eval tools.",
+      "file_line": "src/harnesslab/compare.py:521-526; src/harnesslab/calibrate.py"
+    },
+    {
+      "rank": 3,
+      "priority": "P0",
+      "recommendation": "Fix digest verification to exact match (F03) and document scripted trial no-ops (F04)",
+      "buyer_value_reason": "Model integrity is core to paid real-model studies; measurement credibility affects renewals and referenceability.",
+      "file_line": "src/harnesslab/providers.py:140,50-51"
+    },
+    {
+      "rank": 4,
+      "priority": "P1",
+      "recommendation": "Release hygiene: prune dist/ to 0.2.0 harnesslab-workbench only; confirm PyPI publication matches the badge",
+      "buyer_value_reason": "Removes install friction and ambiguity for buyers; a broken/confusing `pip install` loses sales at the top of the funnel.",
+      "file_line": "dist/"
+    },
+    {
+      "rank": 5,
+      "priority": "P1",
+      "recommendation": "UI front-door: allow trials/temperature/seed configuration in compare; move token out of query string (F06)",
+      "buyer_value_reason": "Improves usability (the actual front door buyers use) and security posture; supports paid hosted/UI tier credibility.",
+      "file_line": "src/harnesslab/ui_server.py:283-293,77-80"
+    },
+    {
+      "rank": 6,
+      "priority": "P1",
+      "recommendation": "Make --amend-in-place non-destructive by default with backup/confirmation (F02)",
+      "buyer_value_reason": "Prevents accidental destructive writes to customer configs; reduces support burden and data-loss risk.",
+      "file_line": "src/harnesslab/study.py:292-293"
+    },
+    {
+      "rank": 7,
+      "priority": "P2",
+      "recommendation": "Enforce a test coverage gate and add tests for unasserted branches (F11)",
+      "buyer_value_reason": "Protects regression stability as features ship; lowers long-term support cost and incident rate.",
+      "file_line": "tests/"
+    },
+    {
+      "rank": 8,
+      "priority": "P2",
+      "recommendation": "Require explicit --calibration (no silent auto-blend, F09) and cwd-anchored project_root for UI (F10)",
+      "buyer_value_reason": "Report correctness and predictable file placement; reduces buyer confusion and support tickets.",
+      "file_line": "src/harnesslab/report.py:212-218; src/harnesslab/ui_server.py:40-41,241"
+    }
+  ],
+  "deliverables": {
+    "audit_report_json": "reports/WO-015-audit.json",
+    "proof_artifacts": {
+      "compare": "runs/20261230-053109-159194-audit-compare/comparison.json",
+      "report": "runs/20261230-053109-159194-audit-compare/report.md + report.html",
+      "import_csv": "/tmp/kilo/audit-import-csv",
+      "import_nemesis": "/tmp/kilo/audit-import-nemesis",
+      "calibrate": "/tmp/kilo/audit-calibrate/calibration.json",
+      "ui_proof": "/tmp/kilo/audit_ui_proof.py (UI_CURL_PROOF: PASS)",
+      "capture": "/tmp/kilo/cap-out/cap-fail-captured-20261230.json"
+    }
+  }
+}
