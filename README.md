@@ -60,7 +60,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
 - Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
-- Hermetic pytest suite (150 tests; tmp dirs only; no network, no Ollama, no corpus).
+- Hermetic pytest suite (159 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
@@ -146,7 +146,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 150 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 159 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -282,7 +282,7 @@ harnesslab import-nemesis examples/nemesis-battery-sample.json --out tasks/nemes
 
 ## WO-004.3 (preparation; no model run)
 
-- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 150 tests).
+- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 159 tests).
 - Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
 ## WO-005 prep (no model run)
@@ -452,6 +452,6 @@ We run structured A/B harness evaluations using your real tasks (imported via CS
 - `examples/bare.json`, `examples/guarded.json` — example scripted harnesses;
   `examples/customer-tasks-sample.csv` — sample import file;
   `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
-- `tests/` — hermetic pytest suite (150 tests; corpus-dependency class HERMETIC).
+- `tests/` — hermetic pytest suite (159 tests; corpus-dependency class HERMETIC).
 - `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).
