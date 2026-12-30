@@ -2,6 +2,25 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
+## [0.3.3] - 2026-12-30 (WO-020 CI correction)
+
+### Fixed
+- **F01 interpreter-prefix binding**: bind the python3 installation prefix
+  (venv root or standalone/toolchain prefix containing lib/lib64) so conda,
+  pyenv, and CI toolcache Pythons outside /usr load libpython under bwrap
+  (previously exit 127 on Python 3.10-3.13). Adds bind-spec unit tests.
+- **Release job**: run the release-consistency check with `-o addopts=""` so it
+  does not require the pytest-cov coverage addopts in the release job.
+
+> **Note:** 0.3.2 was uploaded/tagged before the CI-green gate and predates the
+> F01 interpreter-prefix bind fix; CI on 0.3.2 was red (Python 3.10-3.13 exit
+> 127). 0.3.3 is the corrected release; 0.3.2 is superseded and should not be
+> used for standalone/conda/pyenv Pythons.
+
+### Changed
+- Bumped package version to `0.3.3`.
+- Test suite: 224 -> 227 tests (+3 F01 bind-spec guard tests); coverage 85.17%.
+
 ## [0.3.2] - 2026-12-30 (WO-020)
 
 ### Fixed
