@@ -19,7 +19,7 @@ from .calibrate import (
     run_aa_calibration,
 )
 from .capture import CaptureError
-from .compare import compare
+from .compare import UNSET, compare
 from .config import ValidationError
 from .importer import TaskImportError, import_nemesis_file, import_tasks_file
 from .providers import PreflightError
@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
             rest = argv[4:]
             trials = 1
             temperature = None
-            seed_base = 20261227
+            seed_base = UNSET
             fail_fast = 3
             timeout = None
             resume_dir = None

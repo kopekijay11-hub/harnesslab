@@ -419,9 +419,23 @@ def _weighted_pass_rate(results: list, task_weights: dict[str, float],
     }
 
 
+DEFAULT_SEED_BASE = 20261227
+# Sentinel so "not provided" can be distinguished from an explicit None/0.
+UNSET = object()
+
+
+def _resolve_seed_base(seed_base, scripted_only: bool):
+    if seed_base is UNSET:
+        # WO-020-F03: do not append the scripted per-trial suffix by default.
+        # Explicit knobs (temperature/seed-base) still apply; real providers keep
+        # the historical default seed base for reproducibility.
+        return None if scripted_only else DEFAULT_SEED_BASE
+    return seed_base
+
+
 def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             trials: int = 1, temperature: float | None = None,
-            seed_base: int = 20261227, *,
+            seed_base: int | None | object = UNSET, *,
             fail_fast_consecutive_unmeasured: int = 3,
             timeout: float | None = None,
             resume_dir: str | None = None, venue: str = "local",
@@ -431,6 +445,10 @@ def compare(harness_a_path: str, harness_b_path: str, taskset_dir: str,
             calibration: dict[str, Any] | None = None) -> str:
     harness_a = load_harness(harness_a_path)
     harness_b = load_harness(harness_b_path)
+    seed_base = _resolve_seed_base(
+        seed_base,
+        harness_a.model.provider == "scripted" and harness_b.model.provider == "scripted",
+    )
 
     provider_a = _make_provider(harness_a, temperature, timeout=timeout, num_ctx=num_ctx)
     provider_b = _make_provider(harness_b, temperature, timeout=timeout, num_ctx=num_ctx)
