@@ -208,14 +208,9 @@ def build_one_page_report(
             raise ReportError(f"failed to read calibration file {calibration}: {exc}") from exc
     elif isinstance(calibration, dict):
         cal_data = calibration
-    else:
-        auto_cal = os.path.join(comp_dir, "calibration.json")
-        if os.path.isfile(auto_cal):
-            try:
-                with open(auto_cal, "r", encoding="utf-8") as fh:
-                    cal_data = json.load(fh)
-            except (OSError, ValueError):
-                cal_data = None
+    # WO015-F09: no silent auto-discovery of calibration.json; calibration is
+    # blended only when an explicit --calibration flag (str path or dict) is
+    # supplied.
 
     if cal_data and isinstance(cal_data.get("aggregate"), dict) and isinstance(cal_data.get("per_task_flip"), dict):
         from .calibrate import format_calibration_limit_line

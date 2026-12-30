@@ -173,7 +173,7 @@ def test_report_limits_updated_with_measured_calibration(tmp_path):
         out_dir=run_dir,  # writes calibration.json inside comp_dir
     )
 
-    rep = generate_report(run_dir, bar=6, flip_bar=3)
+    rep = generate_report(run_dir, bar=6, flip_bar=3, calibration=cal)
     with open(rep["md_path"], "r", encoding="utf-8") as fh:
         md = fh.read()
     with open(rep["html_path"], "r", encoding="utf-8") as fh:
@@ -184,6 +184,25 @@ def test_report_limits_updated_with_measured_calibration(tmp_path):
     assert str(cal["aggregate"]["recommended_bar_5pct"]) in md
     assert "Measured calibration" in html_text
     assert rep["summary"]["calibration"] is not None
+
+
+def test_report_no_silent_calibration_blend_without_flag(tmp_path):
+    # WO015-F09: calibration.json sitting in the compare dir is NOT silently
+    # blended; an explicit --calibration flag is required.
+    run_dir = str(tmp_path / "run-nocal")
+    _write_fake_compare_dir(run_dir, num_tasks=12, trials=5, discordant_pairs=18)
+    with open(os.path.join(run_dir, "calibration.json"), "w", encoding="utf-8") as fh:
+        json.dump({"aggregate": {"fpr": 1.0}}, fh)
+    rep = generate_report(run_dir, bar=6, flip_bar=3)
+    assert rep["summary"]["calibration"] is None
+    md = open(rep["md_path"], encoding="utf-8").read()
+    assert "false-positive rate" not in md
+    # With an explicit flag (real calibration dict) it is blended.
+    cal = calibrate_from_runs([run_dir], bar=6, flip_bar=3, iterations=300,
+                              seed=99, out_dir=str(tmp_path / "cal-nocal"))
+    rep2 = generate_report(run_dir, bar=6, flip_bar=3, calibration=cal)
+    assert rep2["summary"]["calibration"] is not None
+    assert "false-positive rate" in open(rep2["md_path"], encoding="utf-8").read()
 
 
 def test_preregistration_template_includes_calibrated_bars(tmp_path):

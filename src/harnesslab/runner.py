@@ -12,6 +12,7 @@ from .config import HarnessConfig, Task, load_harness, load_task_set
 from .loop import LoopResult, run_loop
 from .providers import OllamaProvider
 from .sandbox import Sandbox
+from .tools import write_file
 
 RESULTS_DIR = "runs"
 
@@ -20,16 +21,15 @@ def _now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
-def _setup_files(sandbox: Sandbox, setup_files: dict[str, str]) -> list[str]:
+def _setup_files(sandbox: Sandbox, setup_files: dict[str, str], allow_write: bool) -> list[str]:
     written: list[str] = []
     for path, content in setup_files.items():
-        resolved = sandbox.resolve(path)
-        parent = os.path.dirname(resolved)
-        if parent and parent != sandbox.root:
-            os.makedirs(parent, exist_ok=True)
-        with open(resolved, "w", encoding="utf-8") as fh:
-            fh.write(content)
-        written.append(path)
+        # WO015-F05: mediate setup file writes through the same
+        # sandbox/permission/write tool path (respects allow_write and
+        # sandbox confinement) instead of bypassing them with open().
+        result = write_file(sandbox, allow_write, path, content)
+        if result.ok:
+            written.append(path)
     return written
 
 
@@ -39,7 +39,7 @@ def run_task(harness: HarnessConfig, task: Task, run_dir: str, task_index: int,
              provenance: dict[str, Any] | None = None) -> LoopResult:
     """Run one task in a fresh sandbox and write its trace JSON."""
     sandbox = Sandbox(os.path.join(run_dir, "sandboxes", task.id))
-    _setup_files(sandbox, task.setup_files)
+    _setup_files(sandbox, task.setup_files, harness.permissions.allow_write)
     result = run_loop(harness, task, sandbox, provider=provider,
                       temperature=temperature, seed=seed)
     retries = getattr(provider, "_last_retries", 0)

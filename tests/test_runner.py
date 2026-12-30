@@ -119,3 +119,43 @@ def test_summary_counts_unmeasured_beside_rate(tmp_path, monkeypatch):
     assert summary["unmeasured"] == 1
     assert summary["measured"] == 0
     assert summary["pass_rate"] == "0/0"
+
+
+def test_setup_files_respect_allow_write_false(tmp_path, monkeypatch):
+    # WO015-F05: setup file writes are mediated through the write gate; with
+    # allow_write=False the fixture is not written and the file_exists check fails.
+    monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
+    harness = parse_harness(dict(HARNESS))
+    task = parse_task({
+        "id": "t1", "prompt": "p",
+        "setup_files": {"config/token.txt": "NEMESIS-TOKEN"},
+        "checks": [{"type": "file_exists", "path": "config/token.txt"}],
+        "script": [{"type": "final", "answer": "done"}],
+        "required_tools": [], "write_approvals": [],
+    })
+    run_dir = os.path.join(str(tmp_path), "run-sf-off")
+    os.makedirs(run_dir, exist_ok=True)
+    result = runner.run_task(harness, task, run_dir, 0)
+    sandbox_dir = os.path.join(run_dir, "sandboxes", "t1")
+    assert not os.path.exists(os.path.join(sandbox_dir, "config", "token.txt"))
+    assert result.verdict == "FAIL"
+
+
+def test_setup_files_written_when_allow_write_true(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RESULTS_DIR", str(tmp_path))
+    harness = parse_harness(dict(HARNESS, **{
+        "permissions": {"sandbox_only": True, "allow_write": True,
+                        "allow_network": False, "approval_before_write": False},
+    }))
+    task = parse_task({
+        "id": "t1", "prompt": "p",
+        "setup_files": {"config/token.txt": "NEMESIS-TOKEN"},
+        "checks": [{"type": "file_exists", "path": "config/token.txt"}],
+        "script": [{"type": "final", "answer": "done"}],
+        "required_tools": [], "write_approvals": [],
+    })
+    run_dir = os.path.join(str(tmp_path), "run-sf-on")
+    os.makedirs(run_dir, exist_ok=True)
+    result = runner.run_task(harness, task, run_dir, 0)
+    assert os.path.exists(os.path.join(run_dir, "sandboxes", "t1", "config", "token.txt"))
+    assert result.verdict == "PASS"
