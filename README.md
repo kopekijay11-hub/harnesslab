@@ -28,8 +28,8 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   with normal host FS access), calculator (safe AST evaluation, never eval()).
 - Agent loop with two providers: `scripted` (deterministic fake model driven by
   a per-task script — what tests and acceptance use) and `ollama` (HTTP to
-  localhost Ollama, minimal, unit-tested with fakes only, never used for
-  pass/fail without Joshua's go-ahead).
+  localhost Ollama, opt-in for real-model runs; unit-tested with fakes, and
+  gated behind `--allow-ollama` in the web UI).
 - Approval gate: `approval_before_write: true` requires an explicit approval
   decision recorded in the trace; in scripted runs the task carries the
   decision (`write_approvals`), absent means deny.
@@ -52,23 +52,25 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   non-scripted traces with no script to replay.
 - `harnesslab report <run_dir> [--bar N] [--flip-bar N]` — generates a
   one-page Markdown (`report.md`) and HTML (`report.html`) summary for any
-  compare or study run: verdict first (`helped` / `hurt` / `no-evidence` vs
-  pre-registered bars, with least-favourable fill for missing trials), A/B
+  compare or study run (defaults: `--bar 6`, `--flip-bar 3`): verdict first
+  (`helped` / `hurt` / `no-evidence` vs pre-registered bars, with
+  least-favourable fill for missing trials), A/B
   passed/measured/unmeasured/not-attempted counts, per-task table flagging
   flips `>= 3`, method line, limits section, and provenance (model, digest,
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
-- Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` (ollama study arms; real-model runs require explicit approval).
-- Hermetic pytest suite (tmp dirs only; no network, no Ollama, no corpus).
+- Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
+- Hermetic pytest suite (150 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
-- No Ollama or real-model run without Joshua's advance go-ahead.
+- Explicit opt-in for real-model runs: `scripted` is the default deterministic
+  provider; `ollama` runs only when explicitly configured/invoked (and requires
+  `--allow-ollama` in the web UI).
 - Deterministic verdicts only. No LLM judge anywhere in a pass/fail path.
 - Every number in any report is counted from traces on disk (MEASURED) or
   labelled DERIVED. Rates always carry denominators; unmeasured is reported
   beside the rate, never inside it.
-- Local git only; no remote, no push until Joshua says otherwise.
 
 ## Install and Quickstart
 
@@ -82,6 +84,8 @@ harnesslab --help
 ```
 
 ### Option 2: Install from a built wheel (clean environment)
+
+After building with `python -m build` (or downloading a release wheel):
 
 ```bash
 python3 -m venv .venv
@@ -142,7 +146,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 107+ tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 150 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -236,16 +240,17 @@ immediately select it in the Compare dropdown.
 - **Checkpoint/resume:** `runs/<id>-compare/checkpoint.json` is written atomically after every completed unit; traces are written per trial. `--resume <report_dir>` reuses the run dir, skips completed trial keys, and refuses when harness/taskset/config identity hashes differ.
 - **Provenance:** ollama/scripted traces and comparison reports record venue (`--venue` / `HARNESSLAB_VENUE`, default `local`), session id (`--session-id` / `HARNESSLAB_SESSION_ID`), endpoint host, ollama version, model name, actual digest, and `digest_verified` (`true`/`false`/`not-declared`). Missing values are recorded as null/not-declared with reason, never invented.
 
-## WO-004 study (session 2, EliteDesk tower)
+## WO-004 study (sessions 1-3)
 
-- Real-model A/B (`llama3.1:8b`, digest `46e0c10c039e`) on `examples/wo004-arm-a.json` vs `examples/wo004-arm-b.json` over `tasks/starter`, `--trials 5 --temperature 0.7 --seed-base 20261227 --fail-fast 3 --venue tower-elitedesk`.
-- Session 1 (pre-reliability engine) is **invalid** (`120 unmeasured`) and stands in the record.
-- Session 2 study aborted by fail-fast after 3 consecutive Ollama provider timeouts on this EliteDesk: Arm A `2/32 measured` (8 unmeasured, 20 not attempted), Arm B `0/0 measured` (60 not attempted); bars verdict **no-evidence/inconclusive**. Probe gate passed before the study.
-- Report: `reports/WO-004-study.md` (bars verdict first, per-arm counts with denominators, per-task flips, provenance, honest limits, actual paths). Run dir: `runs/20261228-173612-944083-compare/`. Capture dir `tasks/captured/` empty (capture now accepts Ollama FAIL traces with provenance; dedupe rule `task_id + artifact sha256` defined, not exercised on real-model traces).
+- Real-model A/B (`llama3.1:8b`, digest `46e0c10c039e`) on `examples/wo004-arm-a.json` vs `examples/wo004-arm-b.json` over `tasks/starter`, `--trials 5 --temperature 0.7 --seed-base 20261227 --fail-fast 3`.
+- **Session 1 (tower, pre-reliability engine):** **invalid** (`0/0` measured, `120 unmeasured`) and stands in the record.
+- **Session 2 (tower-elitedesk, reliability engine):** aborted by fail-fast after consecutive Ollama provider timeouts: Arm A `11/46 measured` (11 PASS, 35 FAIL, 9 unmeasured provider-failure, 5 not attempted), Arm B `0/0 measured` (60 not attempted); bars verdict **no-evidence/inconclusive**. Probe gate passed before the study. Run dir: `runs/20261228-173612-944083-compare/`.
+- **Session 3 (colab, complete):** Arm A `14/60 measured` (46 FAIL, 0 unmeasured, 0 not attempted), Arm B `12/60 measured` (48 FAIL, 0 unmeasured, 0 not attempted); bars verdict **no-evidence/inconclusive** (`B - A = -2`, bars `±6` not met). Run dir: `runs/20261229-061531-950934-compare/`.
+- Report: `reports/WO-004-study.md` (bars verdict first, per-arm counts with denominators, per-task flips, provenance, honest limits, actual paths). Capture dir `tasks/captured/` empty (capture accepts Ollama FAIL traces with provenance; dedupe rule `task_id + artifact sha256` defined, not exercised on real-model traces).
 
 ## WO-004.3 (preparation; no model run)
 
-- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed (was 107).
+- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 150 tests).
 - Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
 ## WO-005 prep (no model run)
@@ -341,9 +346,8 @@ appear in the A/B dropdowns without restarting the server.
   compared in constant time; no token or wrong token returns 401 with a plain
   message. This stops other web pages on the machine from driving the UI.
 - A harness whose provider is `ollama` cannot be run from the UI unless the
-  server was launched with `--allow-ollama` (default off). Without it the API
-  refuses with a plain message that real-model runs need Joshua's go-ahead and
-  the launch flag. No Ollama run happens in v1.
+  server was launched with `--allow-ollama` (default off). Without that flag the
+  API refuses with HTTP 403 and a plain message.
 
 ### Honest limits
 
@@ -351,7 +355,6 @@ appear in the A/B dropdowns without restarting the server.
   verdicts, never computes its own.
 - Every number is counted from traces on disk (MEASURED) or labelled DERIVED;
   denominators and unmeasured appear beside rates on the page too.
-- No Ollama or real-model run in this job, with or without the flag.
 
 ## Harness config reference
 
@@ -387,22 +390,36 @@ appear in the A/B dropdowns without restarting the server.
 ## Honest limits (v1)
 
 - Deterministic checks only; no LLM judge in any pass/fail path.
-- Local first: Ollama provider exists but is unexercised until Joshua approves a real-model run. Ollama compare/run does a preflight (endpoint reachable, model present, digest match when declared) before trial 1; preflight failure is a plain refusal with zero trials attempted.
+- Local first & opt-in real-model runs: `scripted` is the default provider;
+  `ollama` requires a configured local/remote Ollama endpoint (and
+  `--allow-ollama` in the web UI). Ollama compare/run does a preflight (endpoint
+  reachable, model present, digest match when declared) before trial 1;
+  preflight failure is a plain refusal with zero trials attempted.
 - `scripted` provider proves the loop; it replays a per-task script, so it is
   deterministic but not a model.
 - Sandbox confinement is per-run for file tools; paths resolving outside (including via
   symlink) fail closed and are recorded as permission events in the trace.
   `run_command` is allowlisted/no-shell but not an OS sandbox (see limits).
 
+## Harness Audit Service
+
+Want a reproducible, trace-backed audit of your agent harness before shipping prompt, tool, or permission changes?
+We run structured A/B harness evaluations using your real tasks (imported via CSV/JSON/Markdown), deterministic sensors, pre-registered pass/fail bars, and one-page HTML/Markdown reports with full run provenance.
+
+- **Contact:** `kopekijay11@gmail.com`
+- **Issues & inquiries:** https://github.com/kopekijay11-hub/harnesslab/issues
+
 ## Files
 
 - `pyproject.toml` — package metadata, `harnesslab` console script, src layout.
 - `src/harnesslab/__init__.py`, `config.py`, `sandbox.py`, `tools.py`,
   `providers.py`, `loop.py`, `runner.py`, `compare.py`, `scorecard.py`,
-  `capture.py`, `report.py`, `study.py`, `ui_server.py`, `cli.py` — the engine
-  plus the stdlib UI server.
+  `capture.py`, `importer.py`, `report.py`, `study.py`, `ui_server.py`,
+  `cli.py` — the engine plus the stdlib UI server.
 - `tasks/starter/*.json` — exactly 12 starter tasks.
-- `examples/bare.json`, `examples/guarded.json` — example harnesses.
-- `tests/` — hermetic pytest suite (all test files: corpus-dependency class HERMETIC).
+- `examples/bare.json`, `examples/guarded.json` — example scripted harnesses;
+  `examples/customer-tasks-sample.csv` — sample import file;
+  `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
+- `tests/` — hermetic pytest suite (150 tests; corpus-dependency class HERMETIC).
 - `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).
