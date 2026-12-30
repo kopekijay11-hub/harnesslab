@@ -1,0 +1,15 @@
+{
+  "wo": "WO-018",
+  "title": "consequence-weighted allocation + release 0.3.1",
+  "commit": "1a3e6aa",
+  "branch": "main",
+  "ci_main_run": "52842932561",
+  "ci_tag_run": "52843084992",
+  "ci_status": "green",
+  "tag": "v0.3.1",
+  "pypi_version": "0.3.1",
+  "pypi_url": "https://pypi.org/project/harnesslab-workbench/0.3.1/",
+  "tests": 201,
+  "coverage": 84.93,
+  "clean_venv_smoke": "pass (harnesslab 0.3.1, compare bare vs guarded 12/12 measured)"
+}
