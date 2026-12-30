@@ -254,6 +254,59 @@ def test_study_fake_ollama_all_gates_and_digest_amendment(tmp_path, monkeypatch)
         srv.shutdown()
 
 
+def test_study_amend_default_leaves_original_untouched(tmp_path, monkeypatch):
+    # WO015-F02: amended configs go to study_root/amended-configs by default;
+    # the caller's original config is left untouched.
+    srv = _start_fake_ollama(digest="sha256:cafe12345678")
+    try:
+        host = f"http://127.0.0.1:{srv.server_address[1]}"
+        monkeypatch.setenv("OLLAMA_HOST", host)
+        pa, pb = _make_ollama_configs(tmp_path, expected_digest=None)
+        tdir = _make_fake_taskset(tmp_path)
+        fake_smi = _fake_exec(tmp_path, "nvidia-smi")
+        fake_ollama = _fake_exec(tmp_path, "ollama")
+        out_dir = str(tmp_path / "ollama-study-default")
+        study_root = run_study(
+            pa, pb, tdir,
+            trials=1, timeout=5.0, num_ctx=8192, venue="colab-fake", output_dir=out_dir,
+            which_fn=lambda c: {"nvidia-smi": fake_smi, "ollama": fake_ollama}.get(c),
+            cmd_runner=lambda *a, **kw: SimpleNamespace(returncode=0, stdout="Tesla T4, 15360 MiB\n", stderr=""),
+        )
+        # original config still has no expected_digest (not overwritten)
+        assert json.loads(open(pa, encoding="utf-8").read())["model"]["expected_digest"] is None
+        # amended copy written with the recorded digest
+        amended_a = json.loads(open(os.path.join(study_root, "amended-configs", "arm-a.json"), encoding="utf-8").read())
+        assert amended_a["model"]["expected_digest"] == "sha256:cafe12345678"
+    finally:
+        srv.shutdown()
+
+
+def test_study_amend_in_place_backs_up_and_overwrites(tmp_path, monkeypatch):
+    # WO015-F02: --amend-in-place overwrites the original only after backing it up.
+    srv = _start_fake_ollama(digest="sha256:cafe12345678")
+    try:
+        host = f"http://127.0.0.1:{srv.server_address[1]}"
+        monkeypatch.setenv("OLLAMA_HOST", host)
+        pa, pb = _make_ollama_configs(tmp_path, expected_digest=None)
+        tdir = _make_fake_taskset(tmp_path)
+        fake_smi = _fake_exec(tmp_path, "nvidia-smi")
+        fake_ollama = _fake_exec(tmp_path, "ollama")
+        out_dir = str(tmp_path / "ollama-study-inplace")
+        study_root = run_study(
+            pa, pb, tdir,
+            trials=1, timeout=5.0, num_ctx=8192, venue="colab-fake", output_dir=out_dir,
+            which_fn=lambda c: {"nvidia-smi": fake_smi, "ollama": fake_ollama}.get(c),
+            cmd_runner=lambda *a, **kw: SimpleNamespace(returncode=0, stdout="Tesla T4, 15360 MiB\n", stderr=""),
+            amend_in_place=True,
+        )
+        # original config overwritten with the recorded digest
+        assert json.loads(open(pa, encoding="utf-8").read())["model"]["expected_digest"] == "sha256:cafe12345678"
+        # backup of the original was kept
+        assert os.path.isfile(os.path.join(study_root, "amended-configs", "arm-a.source.bak"))
+    finally:
+        srv.shutdown()
+
+
 def test_study_probe_gate_aborts_when_probe_unmeasured(tmp_path, monkeypatch):
     srv = _start_fake_ollama(fail_chat=True)
     try:

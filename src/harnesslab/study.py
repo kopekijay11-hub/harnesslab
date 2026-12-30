@@ -274,6 +274,7 @@ def _apply_digest_gate(
     out_b = harness_b_path
     amended = False
     amended_dir = os.path.join(study_root, "amended-configs")
+    os.makedirs(amended_dir, exist_ok=True)
 
     for arm_key, harness, src_path, actual in (
         ("a", harness_a, harness_a_path, actual_a),
@@ -289,15 +290,25 @@ def _apply_digest_gate(
         if harness.model.expected_digest is None:
             dst_path = os.path.join(amended_dir, f"arm-{arm_key}.json")
             _write_amended_config(src_path, dst_path, str(actual))
+            # WO015-F02: amended configs are written to study_root/amended-configs
+            # by default; the caller's original config is left untouched.
+            out_path = dst_path
             if amend_in_place:
+                # Non-destructive by default: back up the original before any
+                # in-place overwrite, confirmed only by the explicit flag.
+                backup_path = os.path.join(amended_dir, f"arm-{arm_key}.source.bak")
+                if not os.path.exists(backup_path):
+                    shutil.copy2(src_path, backup_path)
                 _write_amended_config(src_path, src_path, str(actual))
+                out_path = src_path
             if arm_key == "a":
-                out_a = dst_path
+                out_a = out_path
             else:
-                out_b = dst_path
+                out_b = out_path
             amended = True
         else:
-            if not str(actual).startswith(harness.model.expected_digest):
+            # WO015-F03: exact digest equality, not a prefix match.
+            if str(actual) != str(harness.model.expected_digest):
                 raise DigestGateError(
                     f"DigestGateError: arm {arm_key.upper()} digest mismatch: "
                     f"expected {harness.model.expected_digest!r}, actual {actual!r}."
