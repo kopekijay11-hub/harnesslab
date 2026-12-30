@@ -23,9 +23,10 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   values fail loudly, never silently ignored).
 - Built-in sandbox-confined tools: read_file, write_file, list_dir, run_command
   (argv allowlist: ls, cat, echo, python3 with an in-sandbox script; no shell;
-  timeout enforced; **not an OS sandbox** — allowlisted commands can still read
-  host files via absolute/escape args are rejected, but in-sandbox scripts run
-  with normal host FS access), calculator (safe AST evaluation, never eval()).
+  timeout enforced; **not a full OS sandbox** — python3 scripts run in a
+  fail-closed wrapper whose open()/os.open() reject anything outside the sandbox
+  root (plus the Python install needed for imports), and allowlisted commands
+  reject absolute/escape path args), calculator (safe AST evaluation, never eval()).
 - Agent loop with two providers: `scripted` (deterministic fake model driven by
   a per-task script — what tests and acceptance use) and `ollama` (HTTP to
   localhost Ollama, opt-in for real-model runs; unit-tested with fakes, and
@@ -60,7 +61,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
 - Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
-- Hermetic pytest suite (159 tests; tmp dirs only; no network, no Ollama, no corpus).
+- Hermetic pytest suite (173 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
@@ -89,7 +90,7 @@ After building with `python -m build` (or downloading a release wheel):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install dist/harnesslab_workbench-0.2.0-py3-none-any.whl
+.venv/bin/pip install dist/harnesslab_workbench-0.2.1-py3-none-any.whl
 .venv/bin/harnesslab --help
 ```
 
@@ -146,7 +147,7 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 159 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 173 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -282,7 +283,7 @@ harnesslab import-nemesis examples/nemesis-battery-sample.json --out tasks/nemes
 
 ## WO-004.3 (preparation; no model run)
 
-- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 159 tests).
+- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 173 tests).
 - Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
 ## WO-005 prep (no model run)
@@ -452,6 +453,6 @@ We run structured A/B harness evaluations using your real tasks (imported via CS
 - `examples/bare.json`, `examples/guarded.json` — example scripted harnesses;
   `examples/customer-tasks-sample.csv` — sample import file;
   `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
-- `tests/` — hermetic pytest suite (159 tests; corpus-dependency class HERMETIC).
+- `tests/` — hermetic pytest suite (173 tests; corpus-dependency class HERMETIC).
 - `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).
