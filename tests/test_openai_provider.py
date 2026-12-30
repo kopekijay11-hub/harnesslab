@@ -510,3 +510,58 @@ def test_next_tool_args_already_dict(monkeypatch):
         assert resp.args == {"path": "notes/value.txt"}
     finally:
         server.shutdown()
+
+
+def test_next_tool_args_number_becomes_empty_dict(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret-value")
+    port = _free_port()
+
+    class _NumberArgsHandler(BaseHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+
+        def do_GET(self):
+            if self.path == "/models":
+                self._sj(200, {"data": [{"id": "gpt-4o-mini"}]})
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            if self.path == "/chat/completions":
+                import json as _json
+                body = _json.dumps({"choices": [{"message": {
+                    "role": "assistant",
+                    "tool_calls": [{"function": {"name": "calculator",
+                                          "arguments": 42}}]}}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def _sj(self, status, payload):
+            b = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), _NumberArgsHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        prov = OpenAICompatibleProvider("gpt-4o-mini", _base_url(port), "OPENAI_API_KEY")
+        resp = prov.next("context here")
+        assert resp.kind == "tool_call"
+        assert resp.tool == "calculator"
+        assert resp.args == {}
+    finally:
+        server.shutdown()
