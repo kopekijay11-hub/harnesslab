@@ -15,7 +15,10 @@ import io
 import json
 import os
 import threading
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    from pip._vendor import tomli as tomllib  # type: ignore[no-redef]
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 

@@ -79,8 +79,12 @@ def test_max_steps_exhaustion_is_measured():
     assert result.checks[0]["pass"] is True
 
 
-def test_max_seconds_exhaustion_is_measured():
-    harness = parse_harness(dict(HARNESS_PASS, **{"budgets": {"max_steps": 1, "max_seconds": 0.000001}}))
+def test_max_seconds_exhaustion_is_measured(monkeypatch):
+    import harnesslab.loop as loop_mod
+
+    ticks = iter([100.0, 101.0, 101.0])
+    monkeypatch.setattr(loop_mod.time, "monotonic", lambda: next(ticks, 101.0))
+    harness = parse_harness(dict(HARNESS_PASS, **{"budgets": {"max_steps": 1, "max_seconds": 0.5}}))
     task = parse_task({
         "id": "t1", "prompt": "p", "setup_files": {},
         "checks": [{"type": "output_not_contains", "text": "done"}],
