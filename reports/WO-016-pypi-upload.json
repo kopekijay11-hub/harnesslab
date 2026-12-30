@@ -1,0 +1,50 @@
+{
+  "work_order": "WO-016",
+  "step": "PyPI upload 0.2.1 + clean-venv smoke",
+  "timestamp_utc": "2026-12-30T06:36:36Z",
+  "premise": "main d09ad66 CI green, 173 tests passing",
+  "pypi": {
+    "project": "harnesslab-workbench",
+    "version": "0.2.1",
+    "project_url": "https://pypi.org/project/harnesslab-workbench/0.2.1/",
+    "upload_to": "https://upload.pypi.org/legacy/",
+    "config_file": "~/.pypirc (scoped token; username+password; token never printed)",
+    "uploader": "twine 7.0.0",
+    "files": [
+      {
+        "filename": "harnesslab_workbench-0.2.1-py3-none-any.whl",
+        "packagetype": "bdist_wheel",
+        "size": 87196,
+        "sha256": "c03607724307d22d6349b94001ed9cadd7b34c581eef09677dc44bd86580b283",
+        "md5": "cb522e48f5b4d6f13197b9d78cb753f2",
+        "url": "https://files.pythonhosted.org/packages/08/b8/7b7aae9f0e0706dc7511c4460367b81b7ad1129c77455f3e7e8660355955/harnesslab_workbench-0.2.1-py3-none-any.whl",
+        "upload_time_utc": "2026-12-30T06:36:35.920817Z"
+      },
+      {
+        "filename": "harnesslab_workbench-0.2.1.tar.gz",
+        "packagetype": "sdist",
+        "size": 132399,
+        "sha256": "5fe8c201fb7b5a598a16642e97cf7e8ff2d3a5ffd2b415b81c7d4cbb79e8ef90",
+        "md5": "732ba7e4b02f3fd1744ab91b8b40bdb2",
+        "url": "https://files.pythonhosted.org/packages/74/82/b3ddcf2ab98aa289aad929fef8ebb8aaf37e81d9fbd9e836175904271701/harnesslab_workbench-0.2.1.tar.gz",
+        "upload_time_utc": "2026-12-30T06:36:36.804313Z"
+      }
+    ],
+    "upload_confirmed_via": "https://pypi.org/pypi/harnesslab-workbench/json (release 0.2.1 present, yanked=false)"
+  },
+  "smoke_test": {
+    "method": "clean venv, pip install harnesslab-workbench==0.2.1 from PyPI (not local dist)",
+    "python": "3.14 (system python3 -m venv)",
+    "install_result": "success",
+    "version_check": "harnesslab --version -> harnesslab 0.2.1",
+    "functional_check": "harnesslab compare examples/bare.json examples/guarded.json tasks/starter --trials 1",
+    "functional_exit_code": 0,
+    "functional_output_contains": ["12/12 measured", "no statistical significance or equivalence claim"],
+    "conclusion": "PyPI 0.2.1 installs and runs end-to-end in a clean venv"
+  },
+  "security": {
+    "token_printed": false,
+    "token_in_logs": false,
+    "pypirc_permissions": "0600"
+  }
+}
