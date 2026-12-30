@@ -7,6 +7,7 @@ fail loudly: they raise ValidationError and are never silently ignored.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,6 +15,10 @@ from typing import Any
 BUILTIN_TOOLS = ("read_file", "write_file", "list_dir", "run_command", "calculator")
 SENSOR_TYPES = ("output_contains", "output_not_contains", "file_exists", "file_contains", "command_exit_zero", "min_tool_calls")
 PROVIDERS = ("scripted", "ollama", "openai_compatible")
+
+# Consequence weights must be finite and bounded so a malformed/imported task
+# cannot crash allocation or attempt an unbounded number of trials (WO-020-F02).
+MAX_CONSEQUENCE_WEIGHT = 1000.0
 
 
 class ValidationError(Exception):
@@ -314,8 +319,12 @@ def parse_task(data: Any) -> Task:
     _require(isinstance(consequence_weight, (int, float)) and not isinstance(consequence_weight, bool),
              f"task 'consequence_weight' must be a positive number, got {consequence_weight!r}")
     consequence_weight = float(consequence_weight)
+    if not math.isfinite(consequence_weight):
+        raise ValidationError(f"task 'consequence_weight' must be finite, got {consequence_weight!r}")
     _require(consequence_weight > 0,
              f"task 'consequence_weight' must be > 0, got {consequence_weight}")
+    _require(consequence_weight <= MAX_CONSEQUENCE_WEIGHT,
+             f"task 'consequence_weight' must be <= {MAX_CONSEQUENCE_WEIGHT}, got {consequence_weight}")
 
     return Task(
         id=tid.strip(),

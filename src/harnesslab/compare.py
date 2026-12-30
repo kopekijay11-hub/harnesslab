@@ -364,17 +364,33 @@ def _run_interleaved(harness_a, harness_b, taskset_dir: str, dir_a: str, dir_b: 
     _atomic_write_json(checkpoint_path, state)
     return results_a, results_b, aborted_reason
 
+MAX_ALLOCATED_TRIALS = 100000
+
+
 def _allocate_trials(base_trials: int, task_weights: dict[str, float]) -> tuple[dict[str, int], str]:
     """Preregistered proportional trial allocation: each task gets
     max(1, round(base_trials * consequence_weight)) trials. Uniform when all
     weights are 1.0 (backward compatible). Deterministic from base trials +
-    weights, recorded in the report so the allocation is auditable."""
+    weights, recorded in the report so the allocation is auditable. The result
+    is capped at MAX_ALLOCATED_TRIALS so a large weight cannot request an
+    unbounded number of trials (WO-020-F02)."""
     if all(w == 1.0 for w in task_weights.values()):
         return {tid: base_trials for tid in task_weights}, (
             f"uniform {base_trials} trials/task (all consequence weights == 1.0)")
-    allocation = {tid: max(1, round(base_trials * w)) for tid, w in task_weights.items()}
-    return allocation, (
-        f"proportional: max(1, round({base_trials} * consequence_weight)) trials/task")
+    allocation: dict[str, int] = {}
+    capped: list[str] = []
+    for tid, w in task_weights.items():
+        n = max(1, round(base_trials * w))
+        if n > MAX_ALLOCATED_TRIALS:
+            n = MAX_ALLOCATED_TRIALS
+            capped.append(tid)
+        allocation[tid] = n
+    if capped:
+        rule = (f"proportional capped at {MAX_ALLOCATED_TRIALS} trials/task for: "
+                + ", ".join(capped))
+    else:
+        rule = f"proportional: max(1, round({base_trials} * consequence_weight)) trials/task"
+    return allocation, rule
 
 
 def _weighted_pass_rate(results: list, task_weights: dict[str, float],

@@ -12,12 +12,14 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import shlex
 from typing import Any
 
-from .config import BUILTIN_TOOLS, ValidationError, _check_check, parse_task
+from .config import (BUILTIN_TOOLS, MAX_CONSEQUENCE_WEIGHT, ValidationError,
+                    _check_check, parse_task)
 
 
 class TaskImportError(Exception):
@@ -463,9 +465,16 @@ def parse_customer_tasks(
                 except (TypeError, ValueError):
                     raise TaskImportError(
                         f"row {idx}, field 'consequence_weight': must be a positive number, got {raw_weight!r}")
+                if not math.isfinite(weight):
+                    raise TaskImportError(
+                        f"row {idx}, field 'consequence_weight': must be finite, got {raw_weight!r}")
                 if weight <= 0:
                     raise TaskImportError(
                         f"row {idx}, field 'consequence_weight': must be > 0, got {weight}")
+                if weight > MAX_CONSEQUENCE_WEIGHT:
+                    raise TaskImportError(
+                        f"row {idx}, field 'consequence_weight': must be <= "
+                        f"{MAX_CONSEQUENCE_WEIGHT}, got {weight}")
             else:
                 weight = 1.0
 
