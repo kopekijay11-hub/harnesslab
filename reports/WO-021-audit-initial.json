@@ -1,0 +1,419 @@
+{
+  "schema": "wo021-independent-audit-v1",
+  "job": "WO-021",
+  "title": "Independent re-audit of WO-021 fixes at 37ae5aa",
+  "audited_commit": "37ae5aa41e3649f5c282e0a7ff8505641624d220",
+  "audited_commit_short": "37ae5aa",
+  "branch": "main",
+  "audit_timestamp_utc": "2026-12-31T00:25:35Z",
+  "audit_window_utc": "2026-12-31T00:19:00Z/2026-12-31T00:26:00Z",
+  "working_directory": "/home/kopek/harnesslab",
+  "tool": "Kilo independent auditor (read-only audit; no source/test/pyproject/README/CHANGELOG/dist modifications; no commits, tags, or PyPI uploads; only reports/WO-021-audit.json and /tmp written)",
+  "audit_scope_compliance": {
+    "source_changes": 0,
+    "test_changes": 0,
+    "pyproject_readme_changelog_changes": 0,
+    "dist_changes": 0,
+    "commits": 0,
+    "tags_created": 0,
+    "pypi_uploads": 0,
+    "repo_writes": ["reports/WO-021-audit.json"],
+    "temp_writes": "/tmp/w021-audit/* (builds, venvs, probes, temp repo copy)",
+    "generated_ignored_artifacts": "runs/ and .coverage from verification pytest/compare runs; .coverage restored to HEAD; git status clean except the new untracked audit JSON",
+    "note": "No tracked source, test, pyproject, README, CHANGELOG, or dist file was modified. The required full pytest run regenerated .coverage; it was restored with git restore .coverage. The clean-venv compare generated an ignored runs/ artifact."
+  },
+  "baseline": {
+    "grade": 75,
+    "prior_best": 84,
+    "prior_audit": "reports/WO-019-audit.json",
+    "prior_commit": "ca1e4c66412d3c4eb37d350553ec93cb2f677ab4",
+    "prior_category_scores": {
+      "measurement": 75,
+      "execution": 85,
+      "security_sandbox": 54,
+      "ui_front_door": 78,
+      "docs_release": 74,
+      "tests": 84
+    },
+    "prior_basis": "simple mean of the six category scores = 75.0"
+  },
+  "grade": 89.8,
+  "grade_details": {
+    "overall_100": 89.8,
+    "baseline_wo019": 75,
+    "prior_best": 84,
+    "delta_vs_baseline": 14.8,
+    "delta_vs_prior_best": 5.8,
+    "basis": "simple mean of the six category scores, same basis as WO-019: (91 + 92 + 90 + 92 + 84 + 90) / 6 = 89.833 -> 89.8",
+    "category_mean_check": 89.8333,
+    "summary": "The WO-021 fixes are genuine and independently verified: the prior HIGH F01 sandbox bypass and F02 unbounded-weight DoS are closed with dynamic proof (source and installed wheel), F03/F04/F06 are closed with regression tests and dynamic re-runs, F07/F08 are closed, and F05/F09/F10 are substantially closed with finalization/quirk caveats. The remaining items are LOW process/guard/pre-existing issues plus finalization (v0.3.4 tag, WO-021-report.json, tag release job): the release guard skips when the report is absent and trusts a self-reported audit_grade instead of the independent audit JSON, the release workflow does not enforce tag commit == HEAD/main, the manual PyPI 0.3.4 upload predates the tag release job, and the docs quote 91.34% (pre-report) rather than the final 91.37% and a preemptive 're-audit to 90'. There is no open HIGH/MEDIUM functional regression in the current worktree. 89.8 is given rather than 90 because the release governance is fail-open/self-referential and the tag==HEAD provenance is not enforced; hardening those and correcting the docs would justify 90.",
+    "no_fixes_applied": true
+  },
+  "category_scores": {
+    "measurement": 91,
+    "execution": 92,
+    "security_sandbox": 90,
+    "ui_front_door": 92,
+    "docs_release": 84,
+    "tests": 90
+  },
+  "category_details": {
+    "measurement": {
+      "score": 91,
+      "prior_score": 75,
+      "delta": 16,
+      "rationale": "F03 default scripted suffix is off (test_wo020_f03_suffix.py: default 1/1 with no 'trial:', explicit --temperature/--seed-base appends it and fails the forbidden check, CLI default clean); F06 bar_rate is clamped/explainable (calibrate.py:260-269 records bar_rate_raw/bar_rate_clamped/units/note; dynamic 5-opportunity run with bar 6 prints raw 1.2 clamped to 1.0 with a 'by construction, not evidence' note); F07 half-up is verified end-to-end (2.5->3, 1.5->2, 3.5->4, 1.25->1, 0.5->1, rule string 'half-up'); F08 --trials 0/-1/999999 exits 2 with clear errors and compare/study validate >=1/<=100000; F02 rejects Infinity/NaN/1e308/1001/1000.0001, accepts 1000, caps allocation at 100000, and compare fails fast. Remaining: allocation cap/behavior change is documented; the verdict counts allocated trials (11 = 3+2+4+1+1) which is correct, not a bug; no open measurement regression."
+    },
+    "execution": {
+      "score": 92,
+      "prior_score": 85,
+      "delta": 7,
+      "rationale": "All seven assembled paths execute: compare/report (clean-venv wheel 12/12 both, report.md/html generated), import (CSV/Nemesis edge tests), calibrate 200 resamples, consequence allocation/report/calibration, universal fake provider, UI core matrix, and the clean-venv 0.3.4 wheel. Full suite 271 passed + 1 skipped (report guard absent; finalization) at 91.34%, or 272 passed at 91.37% with a valid report in a /tmp copy; fast subset 64 passed in 3.88s with -o addopts=''; CI run 52869118582 all pytest/fast-subset jobs success, release skipped (not a tag). Remaining: the tag-triggered release job has not run (finalization), and the PyPI 0.3.4 upload was manual after green main CI, so the release-job-green/provenance item is pending; no current execution defect."
+    },
+    "security_sandbox": {
+      "score": 90,
+      "prior_score": 54,
+      "delta": 36,
+      "rationale": "F01 is closed with dynamic proof on both the source and the installed 0.3.4 wheel: python3 under bwrap cannot read /etc/hostname via builtins.open, subprocess.run(['cat','/etc/hostname']), os.system, or ctypes.CDLL(None).open; the root namespace lacks etc/home/root (bin,dev,lib,lib64,proc,sbin,tmp,usr,work); ls/cat/echo/python3 all run under bwrap; missing bwrap fails closed for all four (verified with a PATH containing the binaries but no bwrap). New tests cover non-python confinement, symlink escape, no-bwrap fail-closed, and prefix/LD_LIBRARY_PATH binds; the full suite and CI are green. F02 (Infinity/NaN/1e308 weights, allocation cap) and F04 (setup_files materialized even when allow_write false; the prior read-only proof re-run gives ro 1/1 and rw 1/1) are closed. Remaining LOW/pre-existing: the calculator AST allows unbounded Pow (9**9**9 can hang/OOM the in-process host runner; tools.py:288-322) and run_command rejects all absolute args including legitimate /work paths (intended defense-in-depth, documented as a usability restriction). No open HIGH/MEDIUM sandbox regression."
+    },
+    "ui_front_door": {
+      "score": 92,
+      "prior_score": 78,
+      "delta": 14,
+      "rationale": "The token is read only from the URL fragment, stripped from the address bar, and sent in X-HarnessLab-Token; query tokens are rejected (401) for /api/harnesses, /api/trace, and /api/report; the static shell is public and tokenless; report links are tokenless (fetch with header, open as blob); the trace arm selector supports a/b/auto and the server serves compare a/traces+b/traces for arm a, arm b, and default; the UI exposes trials/temperature/seed_base controls. Verified dynamically on both the source and the installed wheel (compare run with a/traces+b/traces; arm a/b/default 200; query token 401; report header 200/query 401; shell public with no '&token='). Remaining: the public shell is by design (no data/token), and the printed URL still contains the fragment token until the page strips it; no open UI functional/security regression."
+    },
+    "docs_release": {
+      "score": 84,
+      "prior_score": 74,
+      "delta": 10,
+      "rationale": "The substantive docs are current: pyproject/__init__/CHANGELOG/README all say 0.3.4, README says 272 tests and the 90% gate, the wheel path is 0.3.4, PyPI 0.3.4 exists and its wheel/sdist hashes match dist/ exactly, and the WO-018 report provenance is corrected (commit ca1e4c6, ci_main_run 52843401735, ci_tag_run 52843084992, note explains tag 1a3e6aa vs HEAD). The workflow has the fast-subset lane, release needs pytest, tag/version check, build/consistency/smoke before twine upload with the scoped secret, and the report guard. Remaining LOW/process: the release guard skips when reports/WO-021-report.json is absent (currently finalization-pending) and trusts self-reported audit_grade/test_count/coverage/ci_green/tag instead of the independent WO-021-audit.json or CI/PyPI evidence; the release job checks tag name==version but not tag commit==HEAD/main/audited commit; PyPI 0.3.4 was uploaded manually after green main CI (release job skipped; no tag), so the tag release job is pending; README/CHANGELOG quote 91.34% (measured with the guard skipped) rather than the final 91.37% with the report, and CHANGELOG's 're-audit to 90' is a preemptive claim versus the independent 89.8. These are governance/doc gaps, not functional regressions."
+    },
+    "tests": {
+      "score": 90,
+      "prior_score": 84,
+      "delta": 6,
+      "rationale": "272 tests total (271 passed + 1 skipped in the worktree because reports/WO-021-report.json is absent; 272 passed and 91.37% with a valid report in a /tmp copy). The WO-021 commit adds 45 guard/edge tests (CLI/importer/study/tools/ui edges, release guards, tools/ui/report/consequence modifications) covering F01 subprocess/ctypes, F02 Infinity/1e308/cap, F03 default suffix, F04 setup fixtures, F06 bar_rate clamp, F07 half-up, F08 trials bounds, F09 compare trace/query token/arm, and the release workflow. The fast-subset CI lane runs six edge files with -o addopts='' (64 passed locally; CI job success), and the README documents the subset override. The report guard skips when the report is absent (finalization) and is fail-closed when present (grade 89 fails; grade 90 passes and the full suite is 272 passed/91.37). Remaining: ad-hoc subsets still fail the global coverage gate without the override (documented/CI lane, not the release gate), and the missing report leaves one skip until finalization."
+    }
+  },
+  "findings": [
+    {
+      "id": "F-019-01",
+      "title": "run_command python3 confinement bypass via subprocess/os.system/ctypes; F01 not closed",
+      "severity": "HIGH (prior)",
+      "status": "CLOSED",
+      "evidence": "Dynamic probe on source and on the installed 0.3.4 wheel: a python3 script under bwrap could not read /etc/hostname via builtins.open, subprocess.run(['cat','/etc/hostname']), os.system('cat /etc/hostname'), or ctypes.CDLL(None).open; os.listdir('/') returned bin,dev,lib,lib64,proc,sbin,tmp,usr,work (no etc/home/root); ls/cat/echo/python3 all ran with sandbox='bwrap'; with PATH containing the binaries but no bwrap, all four commands failed closed with 'requires bubblewrap ... refusing to run unconfined' and sandbox=None. New tests: tests/test_tools.py::test_run_command_non_python_under_bwrap, test_run_command_non_python_sees_no_host_etc, test_run_command_non_python_symlink_escape_blocked, test_run_command_non_python_without_bwrap_fails_closed, test_bwrap_bind_specs_binds_non_python_prefix, test_run_command_python3_sandbox_field_and_event; full suite 271+1 and CI 52869118582 green. Residual: calculator Pow is unbounded (separate R-021-06) and absolute args are rejected (R-021-07).",
+      "impact": "The prior HIGH sandbox escape/data exfiltration is closed; no open HIGH sandbox regression.",
+      "recommendation": "No action for F01; optionally add a calculator Pow limit (R-021-06) and document the absolute-path restriction (R-021-07)."
+    },
+    {
+      "id": "F-019-02",
+      "title": "consequence_weight unbounded/non-finite: importer accepts Infinity/1e308, compare crashes/hangs",
+      "severity": "HIGH (prior)",
+      "status": "CLOSED",
+      "evidence": "tests/test_wo020_f02_weights.py rejects inf/-inf/nan/1e308/1001/1000.0001 in parse_task, accepts 1000, rejects Infinity/1e308 in the customer importer without writing, caps allocation at MAX_ALLOCATED_TRIALS (100000), and asserts compare with an Infinity-weight task fails fast with ValidationError before any trial. config.py:322 and importer.py:468 use math.isfinite and MAX_CONSEQUENCE_WEIGHT; compare.py:460 validates trials. Full suite and CI green.",
+      "impact": "The prior HIGH crash/hang/non-standard-JSON issue is closed; malformed tasksets fail fast.",
+      "recommendation": "No action; retain the finite/cap validation and regression tests."
+    },
+    {
+      "id": "F-019-03",
+      "title": "Default scripted trial suffix on by default, mutating answers and causing false FAILs",
+      "severity": "MEDIUM-HIGH (prior)",
+      "status": "CLOSED",
+      "evidence": "tests/test_wo020_f03_suffix.py: default compare/run/CLI produce final answer 'clean' with seed_base None and pass output_not_contains 'trial:'; explicit temperature=0.7/seed_base=1 appends ' [trial:...]' and fails the forbidden check (honest knob); compare.py:_resolve_seed_base returns None for scripted-only unless UNSET/explicit. Full suite and CI green.",
+      "impact": "The prior default-on false-failure regression is closed; explicit knobs still work.",
+      "recommendation": "No action; retain the default-off and explicit-knob tests."
+    },
+    {
+      "id": "F-019-04",
+      "title": "allow_write:false suppressed setup_files fixtures; read-only tasks needing inputs failed",
+      "severity": "MEDIUM (prior)",
+      "status": "CLOSED",
+      "evidence": "tests/test_runner.py::test_setup_files_materialized_even_when_allow_write_false and ::test_setup_files_written_when_allow_write_true. Re-ran the prior proof /tmp/kilo/w019/proofs/setup_gate with the current code: the read-only harness (allow_write false, setup_files notes/value.txt, read_file tool call) and the write harness both pass 1/1 ('ro v1 passed 1/1 ... rw v1 passed 1/1'). Full suite and CI green.",
+      "impact": "The prior functional regression is closed; setup fixtures are privileged inputs while agent writes remain gated.",
+      "recommendation": "No action; retain the allow_write true/false tests."
+    },
+    {
+      "id": "F-019-05",
+      "title": "WO-018 report/tag/README/dist provenance mismatch (the STOP mismatch)",
+      "severity": "MEDIUM (prior)",
+      "status": "CLOSED_WITH_FINALIZATION_PENDING",
+      "evidence": "reports/WO-018-report.json is corrected: commit ca1e4c6, tag_commit 1a3e6aa, ci_main_run 52843401735, ci_tag_run 52843084992, tag v0.3.1, note explains HEAD vs tag and the superseded run. README/pyproject/__init__/CHANGELOG are 0.3.4 with 272 tests; dist has 0.3.3 + 0.3.4 (current+previous; 0.3.0 gone); PyPI 0.3.4 hashes match dist; test_wo020_f05_release.py::test_version_consistency and ::test_wo018_report_provenance_corrected pass. The v0.3.4 tag and reports/WO-021-report.json are finalization-pending, and the release workflow checks tag name==version but not tag commit==HEAD/main (R-021-03).",
+      "impact": "The current 0.3.4 provenance/docs are consistent; the v0.3.4 tag/report and the tag==HEAD enforcement remain finalization/process items.",
+      "recommendation": "Create v0.3.4 on HEAD and the WO-021-report.json after this audit; consider enforcing tag==HEAD in the release job (R-021-03)."
+    },
+    {
+      "id": "F-019-06",
+      "title": "Weighted calibration bar_rate can exceed 1 and FPR 0 is by construction; metric clarity/validity",
+      "severity": "MEDIUM (prior)",
+      "status": "CLOSED",
+      "evidence": "calibrate.py:260-269 computes bar_rate_raw=bar/total_pairs, clamps bar_rate=min(1.0,raw), records bar_rate_clamped/bar_rate_raw/bar_rate_units, and prints a NOTE when clamped. Dynamic calibrate on a 5-opportunity run with --bar 6 printed: 'weighted bar rate 1.0000 FPR=0.0% ... NOTE: bar=6 exceeds total paired opportunities=5; the aggregate bar is unreachable, so bar_rate is clamped to 1.0 and a weighted FPR of 0 is by construction, not evidence.' Full suite and CI green.",
+      "impact": "The prior misleading >1 rate is clamped and explained; the FPR 0 caveat is explicit.",
+      "recommendation": "No action; retain the clamp/raw/note fields and add a small-set assertion if desired."
+    },
+    {
+      "id": "F-019-07",
+      "title": "Allocation used Python banker's rounding; 2.5 -> 2 instead of 3",
+      "severity": "LOW (prior)",
+      "status": "CLOSED",
+      "evidence": "compare.py adds _round_half_up = floor(value+0.5) and uses it in _allocate_trials; the rule string says 'half-up'. End-to-end 5-task compare with weights 2.5/1.5/3.5/1.25/0.5 and base 1 allocated 3/2/4/1/1 (total 11 trials); tests/test_wo018_consequence.py::test_allocation_uses_half_up_rounding asserts the same; CHANGELOG documents the behavior change from 0.3.1-0.3.3. Full suite and CI green.",
+      "impact": "The prior half-integer allocation difference is closed and the rule is explicit.",
+      "recommendation": "No action; retain the half-up unit/end-to-end coverage and the documented behavior-change note."
+    },
+    {
+      "id": "F-019-08",
+      "title": "--trials 0/-1 accepted with exit 0 and meaningless 0/0 reports",
+      "severity": "LOW (prior)",
+      "status": "CLOSED",
+      "evidence": "cli.py compare validates trials <1 -> exit 2 'error: --trials must be >= 1' and >MAX_TRIALS (100000) -> exit 2; compare.py:460 and study.py:412 raise ValidationError. Dynamic: harnesslab compare ... --trials 0, -1, and 999999 all exit 2 with clear errors; tests/test_wo021_cli_edges.py covers 0/999999 and the max. Full suite and CI green.",
+      "impact": "The prior invalid-usage exit-0/0-0 report issue is closed.",
+      "recommendation": "No action; retain the CLI/edge validation tests."
+    },
+    {
+      "id": "F-019-09",
+      "title": "UI compare hardcodes defaults/no knobs; /api/trace 404 for compare runs; report link still uses ?token=",
+      "severity": "LOW (prior)",
+      "status": "CLOSED",
+      "evidence": "The UI has trials/temperature/seed_base inputs and runCompare sends them (ui_server.py:1356-1373); get_trace supports a/b and compare a/traces+b/traces (ui_server.py:433-455); the page uses a fragment token and tokenless blob report (ui_server.py:89-97, 1184-1210, 1295-1320). Dynamic probes on source and installed wheel: compare run has a/traces+b/traces; /api/trace?arm=a, arm=b, and default return 200 with the task; query token returns 401; /api/report with header returns 200 HTML and with query token returns 401; the shell is public with no '&token='. The compare-trace fix was inherited from WO-020 (2a2fd00). Full suite and CI green.",
+      "impact": "The prior UI trace/token/knobs gaps are closed; the remaining items are guard/provisioning (R-021-01/02/03) and docs nits (R-021-05).",
+      "recommendation": "No action for F09; harden the release guard/tag==HEAD as separate process items."
+    },
+    {
+      "id": "F-019-10",
+      "title": "Test gaps for confirmed regressions; subset pytest runs fail the global coverage gate despite passing",
+      "severity": "LOW (prior)",
+      "status": "CLOSED_WITH_QUIRK",
+      "evidence": "45 new WO-021 guard/edge tests cover the F01/F02/F03/F04/F06/F07/F08/F09 gaps; the fast-subset CI job runs six edge files with -o addopts='' (64 passed locally; CI job success); README documents the subset override and the full matrix is the authoritative gate; full suite 271+1 (272 with report) at 91.34/91.37. Quirk: an ad-hoc subset without -o addopts=''/--no-cov still exits 1 on the global coverage gate despite passing tests, and the report guard skips when the report is absent (finalization).",
+      "impact": "The regression-coverage gap is closed and the CI subset quirk is mitigated; the ad-hoc subset coverage quirk remains documented/by-design, and the missing report leaves one skip until finalization.",
+      "recommendation": "No action for the CI lane; optionally document the ad-hoc override more prominently or add a --no-cov default for subsets. Create the report before tagging to remove the skip."
+    },
+    {
+      "id": "R-021-01",
+      "title": "Release report guard skips when reports/WO-021-report.json is absent; the release job does not require it",
+      "severity": "LOW",
+      "status": "OPEN",
+      "evidence": "tests/test_wo021_release_guards.py:59 pytest.skip when the report is missing; the release job runs that test (ci.yml:84) but does not fail if it skips. In the worktree the full suite is 271 passed + 1 skipped (the guard). Verified: a temp copy with a valid report (grade 90) gives 272 passed/91.37; the same copy with audit_grade 89 fails the guard; a missing report skips. The finalization will create the report, but the workflow itself is fail-open on its absence.",
+      "impact": "A tag/release cut before the report exists would skip the report guard and still publish (with --skip-existing). Low probability if the finalization process is followed, but the guard should be fail-closed.",
+      "recommendation": "Change the missing-report case to a failure (or add a release-job precondition that the report exists and is valid), and/or have the release job require the report artifact."
+    },
+    {
+      "id": "R-021-02",
+      "title": "Release guard trusts self-reported audit_grade/test_count/coverage/ci_green/tag and does not read the independent audit JSON or verify CI/PyPI evidence",
+      "severity": "LOW",
+      "status": "OPEN",
+      "evidence": "tests/test_wo021_release_guards.py:64-69 asserts rep fields only (test_count>=267, coverage>=90, audit_grade>=90, pypi_version==version, tag==v{version}, ci_green_before_upload is True). It does not read reports/WO-021-audit.json, verify CI run 52869118582, check PyPI hashes, or re-run the suite. The independent audit JSON is a separate artifact.",
+      "impact": "A self-inflated WO-021-report.json (e.g., audit_grade 90) could satisfy the release guard even if the independent grade is 89.8; the release gate is governance/self-referential.",
+      "recommendation": "Have the guard read/cross-check reports/WO-021-audit.json (or an attestation) and verify the CI run/PyPI hashes, or require a signed/attested grade; at minimum, align the finalization report with the independent audit and document the coupling."
+    },
+    {
+      "id": "R-021-03",
+      "title": "Release job checks tag name==version but not tag commit==HEAD/main/audited commit",
+      "severity": "LOW",
+      "status": "OPEN",
+      "evidence": ".github/workflows/ci.yml:71-79 runs test \"v$version\" = \"$GITHUB_REF_NAME\" on the checked-out tag; there is no git rev-parse/compare against HEAD/main or the audited commit. The finalization will tag v0.3.4 on 37ae5aa, but the workflow would accept a tag on a different commit with the same version. The WO-019/020 provenance finding was corrected in reports/WO-018-report.json, but the release guard does not enforce tag==HEAD.",
+      "impact": "Latent provenance risk: a mis-tagged release could publish the wrong commit with the correct version. Low if the tagging process is controlled.",
+      "recommendation": "Fetch/compare the tag to HEAD/main (or require the release report to record/audit the tag commit and have the guard check it) before build/upload."
+    },
+    {
+      "id": "R-021-04",
+      "title": "PyPI 0.3.4 was uploaded manually after green main CI; the tag-triggered release job has not run",
+      "severity": "INFO",
+      "status": "PENDING_FINALIZATION",
+      "evidence": "CI run 52869118582 (37ae5aa, push main) completed 00:18:48Z with all pytest/fast-subset jobs success and release skipped (not a tag). PyPI 0.3.4 files were uploaded 2026-12-31T00:19:11Z/12Z, after CI, with hashes matching dist/ and the current build content. There is no v0.3.4 tag yet, so the tag release job has not run. The finalization must tag v0.3.4 on HEAD and run the release job (twine --skip-existing will not re-upload but will run guards/smoke).",
+      "impact": "The current upload's provenance is green main CI plus manual upload, not the workflow release job; the release-job-green/report-guard item is pending finalization. Not penalized as a current defect per the task, but noted.",
+      "recommendation": "Tag v0.3.4 on HEAD and run the release job; confirm green and note the skip-existing upload."
+    },
+    {
+      "id": "R-021-05",
+      "title": "README/CHANGELOG quote 91.34% (pre-report) rather than the final 91.37%; CHANGELOG 're-audit to 90' is a preemptive claim vs the independent 89.8",
+      "severity": "LOW",
+      "status": "OPEN",
+      "evidence": "README.md:173 and CHANGELOG.md:5,36-37 say 91.34% and 're-audit to 90'. In the worktree (report guard skipped) the full suite is 271 passed/91.34%; with a valid report in a /tmp copy it is 272 passed/91.37%. The independent grade is 89.8, so the CHANGELOG's 're-audit to 90' overstates by 0.2 and should be corrected after finalization (or the finalization should explain the pre-report measurement).",
+      "impact": "Minor documentation inaccuracy/staleness; no functional impact.",
+      "recommendation": "Update the coverage to the final measured 91.37% and the actual independent grade (89.8) in the finalization report/CHANGELOG, or clearly label 91.34 as the pre-report measurement."
+    },
+    {
+      "id": "R-021-06",
+      "title": "Calculator AST allows unbounded Pow; a pathological expression can hang/OOM the in-process host runner (pre-existing, outside bwrap)",
+      "severity": "LOW",
+      "status": "OPEN",
+      "evidence": "src/harnesslab/tools.py:288-322: _BINOPS includes ast.Pow: op.pow, _FUNCS includes pow, and calculator() evaluates the AST in-process with no exponent/operand limit or subprocess/rlimit/timeout. A harness/task that allows the calculator and supplies an expression such as 9**9**9 can consume host CPU/memory and hang the compare/run. This is pre-existing (not introduced by WO-021, not in WO-019) and was not dynamically hung; the code path is clear.",
+      "impact": "Low availability/robustness risk requiring a harness/task that allows the calculator and a pathological expression; no data-exfiltration path.",
+      "recommendation": "Cap exponent/operand size or run the calculator in a subprocess with rlimits/timeout, and add a regression test for large exponents; consider documenting the calculator's trust boundary."
+    },
+    {
+      "id": "R-021-07",
+      "title": "run_command rejects all absolute path arguments, including legitimate absolute paths inside the sandbox (e.g., python3 /work/script.py, ls /work)",
+      "severity": "INFO",
+      "status": "OPEN_ACCEPTED",
+      "evidence": "tools.py:run_command rejects any os.path.isabs(arg) before the python3 special case; tests/test_wo021_tools_edges.py and test_tools.py assert rejection. The commit docstring says absolute/parent-escape arguments are rejected as defense in depth. This is a usability restriction beyond the prior python3 behavior (which resolved an absolute script inside the sandbox).",
+      "impact": "Functional/usability limitation, not a security hole; users must use relative paths. Documented/intended by the commit.",
+      "recommendation": "Document the relative-path requirement, or narrow the rejection to absolute paths that resolve outside the sandbox while allowing /work-relative absolute paths."
+    },
+    {
+      "id": "R-021-08",
+      "title": "The scoped PyPI token scope is not verifiable from the workflow; it uses secrets.PYPI_API_TOKEN with __token__",
+      "severity": "INFO",
+      "status": "OPEN_UNVERIFIED",
+      "evidence": ".github/workflows/ci.yml:94-100 sets TWINE_USERNAME __token__ and TWINE_PASSWORD ${{ secrets.PYPI_API_TOKEN }}, then twine upload --skip-existing. The workflow does not document or verify that the secret is a scoped/environment-protected token.",
+      "impact": "If the secret is a broad PyPI token, the 'scoped token' claim is not evidenced; assuming the repo/admin configured it as claimed.",
+      "recommendation": "Document/verify the token scope (GitHub environment/secret scope, PyPI token scope) and consider environment protection for the release job."
+    },
+    {
+      "id": "R-021-09",
+      "title": "Full suite currently has 1 skipped test (report guard) because reports/WO-021-report.json is absent; final state is 272 passed",
+      "severity": "INFO",
+      "status": "PENDING_FINALIZATION",
+      "evidence": "Worktree full suite: 271 passed, 1 skipped in 22.03s, 91.34%; the skip is tests/test_wo021_release_guards.py:59 (report JSON not present). A /tmp copy with a valid report gives 272 passed/91.37%. The task says not to penalize the audit for the finalization absence; the final state with the report is 272 passed with no skips.",
+      "impact": "The guard is inactive until the report exists; finalization will add it and the suite becomes 272 passed. Not a current functional defect.",
+      "recommendation": "Create reports/WO-021-report.json before tagging; re-run the full suite and confirm 272 passed/91.37%."
+    }
+  ],
+  "evidence": {
+    "ci_run": {
+      "run_id": "52869118582",
+      "repo": "kopekijay11-hub/harnesslab",
+      "head_sha": "37ae5aa41e3649f5c282e0a7ff8505641624d220",
+      "conclusion": "success",
+      "event": "push",
+      "head_branch": "main",
+      "created_at": "2026-12-31T00:17:37Z",
+      "updated_at": "2026-12-31T00:18:48Z",
+      "jobs": {
+        "fast-subset": "success",
+        "pytest (3.10)": "success",
+        "pytest (3.11)": "success",
+        "pytest (3.12)": "success",
+        "pytest (3.13)": "success",
+        "pytest (3.14)": "success",
+        "release": "skipped (not a tag; empty steps)"
+      },
+      "note": "All five pytest matrix jobs and the fast-subset lane passed with the coverage gate 90. The release job was skipped because the ref was main, not a tag. PyPI 0.3.4 was uploaded at 00:19:11/12Z, after CI completed; the tag release job has not run (no v0.3.4 tag)."
+    },
+    "pypi": {
+      "project": "harnesslab-workbench",
+      "version": "0.3.4",
+      "url": "https://pypi.org/project/harnesslab-workbench/0.3.4/",
+      "wheel_sha256": "40ba764bee51ccc378be0ebdf214dfa4e64c059a0413ea2b5378da5e5afb7f4e",
+      "sdist_sha256": "f2ae737704f1d50be325727ffc5ab7ac0b64625071f976ed9cc86b741399eb2e",
+      "dist_match": true,
+      "dist_files": [
+        "dist/harnesslab_workbench-0.3.4-py3-none-any.whl",
+        "dist/harnesslab_workbench-0.3.4.tar.gz"
+      ],
+      "local_rebuild": {
+        "wheel_sha256": "5cdac7dbca39834f2183cc13ef670da0f4a16914c8bfcdec52382e11fca0d529",
+        "sdist_sha256": "a263a409f74a63701e1ebebd64b7d4b822d73a47002522b131ebede5fe0b07c9",
+        "content_identical_to_pypi": true,
+        "explanation": "A fresh /tmp build has different whole-file hashes because of zip/tar timestamps, but `diff -rq` of the extracted wheel and sdist trees found no differences; the dist/PyPI hashes are the released artifacts."
+      },
+      "requires_dist": "dev extras only (pytest>=7.0, pytest-cov>=7.0, build>=1.0); no runtime dependencies",
+      "requires_python": ">=3.10",
+      "upload_times_utc": ["2026-12-31T00:19:11Z", "2026-12-31T00:19:12Z"],
+      "note": "PyPI 0.3.4 exists and matches dist/ and the current build content. The upload was after green main CI and before/without the tag release job (manual path); the tag release job is pending finalization."
+    },
+    "tests": {
+      "full_suite_worktree_command": ".venv/bin/python -m pytest -q",
+      "full_suite_worktree_result": "271 passed, 1 skipped in 22.03s; coverage 91.34%; gate 90 reached",
+      "full_suite_skip": "tests/test_wo021_release_guards.py:59 (WO-021 report JSON not present yet; finalization)",
+      "full_suite_with_valid_report_copy": "272 passed in 22.11s; coverage 91.37%; 0 skipped, 0 failed (temp copy /tmp/w021-audit/repo with reports/WO-021-report.json grade 90)",
+      "fast_subset_command": ".venv/bin/python -m pytest -q -o addopts=\"\" tests/test_tools.py tests/test_wo021_importer_edges.py tests/test_wo021_ui_edges.py tests/test_wo021_cli_edges.py tests/test_wo021_study_edges.py tests/test_wo021_tools_edges.py",
+      "fast_subset_result": "64 passed in 3.88s",
+      "guard_negative_test": "With audit_grade 89 in the temp copy, tests/test_wo021_release_guards.py::test_wo021_report_json_when_present fails (89 >= 90 false); 4 other guard tests pass.",
+      "guard_missing_report": "Skips (1 skipped) when reports/WO-021-report.json is absent.",
+      "guard_positive_test": "With a valid report (grade 90, test_count 272, coverage 91.34, tag v0.3.4, pypi 0.3.4, ci_green true), the full suite is 272 passed/91.37 and the guard passes.",
+      "new_tests": "45 WO-021 guard/edge tests across test_wo021_cli_edges.py (247 lines), test_wo021_importer_edges.py (281), test_wo021_release_guards.py (69), test_wo021_study_edges.py (232), test_wo021_tools_edges.py (112), test_wo021_ui_edges.py (187), plus modifications to test_tools.py (+87), test_ui_page.py (+33), test_ui_server.py (+20), test_wo007_report.py (+21), test_wo018_consequence.py (+11), test_wo020_f05_release.py (+18). Suite 227 -> 272.",
+      "no_flaky_or_skipped_in_final_state": "With the report present, 272 passed, 0 skipped, 0 failed; the only skip in the worktree is the finalization-pending report guard."
+    },
+    "coverage": {
+      "gate": "pyproject.toml addopts --cov-fail-under=90",
+      "python": "3.14.4-final-0",
+      "worktree": "91.34% (271 passed + 1 skipped report guard)",
+      "with_valid_report_copy": "91.37% (272 passed, 0 skipped)",
+      "per_file_highlights": "tools.py 89% (21 miss), ui_server.py 90% (47 miss), compare.py 93%, calibrate.py 90%, cli.py 97%, importer.py 87%, config.py 99%",
+      "docs_claim": "README.md:173 and CHANGELOG.md:36-37 quote 91.34% (the pre-report measurement); the final report-present measurement is 91.37% (0.03 pp difference due to the guard test coverage).",
+      "note": "The gate passes in both states. The 91.34 vs 91.37 difference is a documentation nit (R-021-05), not a gate failure."
+    },
+    "clean_venv": {
+      "venv": "/tmp/w021-audit/venv (Python 3.14)",
+      "wheel_built_in_tmp": "/tmp/w021-audit/harnesslab_workbench-0.3.4-py3-none-any.whl",
+      "install": "pip install --no-index /tmp/w021-audit/harnesslab_workbench-0.3.4-py3-none-any.whl",
+      "version": "harnesslab 0.3.4",
+      "compare": "examples/bare.json vs examples/guarded.json on tasks/starter: both 12/12 measured, verdict no-evidence (delta 0, bar +/-6); run 20261231-002057-460986-w021-smoke",
+      "report": "harnesslab report on a copy of that run generated report.md (3081 bytes) and report.html (7410 bytes), verdict no-evidence",
+      "tools_probe_wheel": "All four commands (ls/cat/echo/python3) run under bwrap; /etc/hostname unreadable via open/subprocess/os.system/ctypes; root namespace lacks etc/home/root; missing bwrap fails closed for all four (sandbox=None, error contains 'bubblewrap')",
+      "ui_probe_wheel": "Standalone probe against the installed wheel: fragment/header auth 200; query token 401 for /api/trace and /api/report and /api/harnesses; compare a/traces+b/traces present; /api/trace arm=a, arm=b, and default 200; /api/report header 200 HTML and query-token 401; public shell 200 with no '&token='",
+      "source_probes": "The same tools/UI probes were run against the source tree and passed identically",
+      "note": "The wheel was built in /tmp (not dist/) and installed in a clean venv; dist/ was not overwritten. The clean-venv report smoke ran on a copy under /tmp to avoid writing report artifacts into the repo."
+    },
+    "workflow": {
+      "file": ".github/workflows/ci.yml",
+      "jobs": {
+        "pytest": "matrix Python 3.10-3.14; pip install -e '.[dev]'; install bubblewrap; pytest -q (global coverage gate 90)",
+        "fast-subset": "Python 3.12; pip install -e '.[dev]'; install bubblewrap; pytest -q -o addopts=\"\" on six edge/subset files (no global gate)",
+        "release": "needs: pytest; if tag v*; Python 3.11; verify v$version == GITHUB_REF_NAME; pip install build twine; python -m build; pip install pytest; pytest -o addopts='' tests/test_wo020_f05_release.py tests/test_wo021_release_guards.py -q; install bubblewrap; clean-venv pip install --no-index dist/*.whl; harnesslab --version; harnesslab compare examples/bare.json examples/guarded.json tasks/starter; publish with TWINE_USERNAME __token__ / TWINE_PASSWORD ${{ secrets.PYPI_API_TOKEN }} and twine upload --skip-existing dist/*"
+      },
+      "order_check": "Build wheel and sdist -> Check release consistency -> Smoke test -> Publish to PyPI (test_publish_is_after_build_consistency_smoke passes; ci.yml lines 77-100)",
+      "gaps": [
+        "The release guard skips when reports/WO-021-report.json is absent (R-021-01).",
+        "The guard trusts self-reported report fields and does not read the independent audit JSON or verify CI/PyPI evidence (R-021-02).",
+        "The release job checks tag name==version but not tag commit==HEAD/main/audited commit (R-021-03).",
+        "The scoped token's actual scope is not verifiable from the workflow (R-021-08).",
+        "The release job does not run the full suite itself; it relies on needs: pytest (the matrix), which is acceptable."
+      ],
+      "note": "The committed workflow at 37ae5aa is what CI run 52869118582 executed (post-commit push). The release job is structurally correct (needs pytest, tag/version check, build/consistency/smoke before publish, scoped secret), but the guard/provenance gaps above remain."
+    },
+    "dynamic_probes": {
+      "tools_source_and_wheel": "python3 script under bwrap: open('/etc/hostname') -> FileNotFoundError; subprocess.run(['cat','/etc/hostname']) -> empty; os.system('cat /etc/hostname') -> rc 256; ctypes.CDLL(None).open('/etc/hostname',0) -> -1; os.listdir('/') -> bin,dev,lib,lib64,proc,sbin,tmp,usr,work (no etc/home/root). ls/cat/echo/python3 -> ok, sandbox='bwrap'. With PATH=/tmp/w021-audit/no-bwrap-bin (binaries present, no bwrap): all four -> ok=False, error contains 'bubblewrap', sandbox=None, event sandbox_unavailable. The same probe passed with the installed 0.3.4 wheel (harnesslab from site-packages).",
+      "ui_source_and_wheel": "Compare examples/bare vs examples/guarded on a 1-task taskset: run has a/traces and b/traces; /api/trace?arm=a, arm=b, and default -> 200 with task_id t1; query token -> 401; /api/report header -> 200 HTML containing 'Verdict'; query token -> 401; /api/harnesses header 200, query/no token 401; GET / 200 public shell with no '&token='. The standalone wheel probe used the installed site-packages harnesslab and passed.",
+      "allocation_end_to_end": "5-task scripted compare with weights 2.5/1.5/3.5/1.25/0.5 and base 1: allocated_trials 3/2/4/1/1 (total 11); consequence.allocation_rule='proportional: max(1, half-up(1 * consequence_weight)) trials/task'. The verdict counts 11/11 allocated trials (not 11 tasks), which is correct.",
+      "f04_prior_proof": "Re-ran /tmp/kilo/w019/proofs/setup_gate (read-only allow_write false harness with setup_files notes/value.txt and a read_file tool call) with the current code: ro 1/1 and rw 1/1 pass.",
+      "f06_calibrate": "Calibrated a 5-opportunity run with --bar 6: weighted bar rate 1.0000, with the NOTE that bar 6 exceeds total paired opportunities 5 and the rate is clamped by construction; calibration.json records bar_rate_raw/bar_rate_clamped.",
+      "f03_f02_f08": "tests/test_wo020_f03_suffix.py (default clean, explicit suffix fails forbidden, CLI default clean), tests/test_wo020_f02_weights.py (Infinity/NaN/1e308/1001 rejected, 1000 accepted, allocation cap, compare fails fast), and dynamic --trials 0/-1/999999 exit 2 with clear errors all pass.",
+      "guard_matrix": "Missing report -> skip; valid report grade 90 -> guard passes and full suite 272 passed/91.37; report grade 89 -> guard fails (assert 89 >= 90)."
+    }
+  },
+  "finalization_pending": [
+    {
+      "item": "Create tag v0.3.4 on HEAD (37ae5aa41e3649f5c282e0a7ff8505641624d220)",
+      "why_pending": "The audit found no v0.3.4 tag; the context says the tag is a finalization step. The release job is tag-triggered.",
+      "next_step": "After the report is written and any agreed guard/doc updates are made, create/annotate v0.3.4 on HEAD and push it."
+    },
+    {
+      "item": "Write reports/WO-021-report.json with final evidence",
+      "why_pending": "The guard skips without it; the context says it is a finalization step. The independent audit is reports/WO-021-audit.json (this file).",
+      "next_step": "Include version 0.3.4, test_count 272, coverage 91.37 (or the final measured value), pypi_version 0.3.4, tag v0.3.4, ci_green_before_upload true, CI run 52869118582, PyPI hashes, clean-venv results, and the independent audit grade/assessment. Important: the release guard hard-codes audit_grade >=90 and reads this file, not WO-021-audit.json. If it records the independent 89.8, the release job will fail at the guard; the finalization must either adjust the guard threshold/have it read the independent audit JSON or consciously decide the release gate. Do not inflate the grade to 90 just to pass the guard.",
+      "note": "The guard also requires test_count>=267, coverage>=90, pypi_version==version, tag==v0.3.4, ci_green_before_upload true."
+    },
+    {
+      "item": "Run the tag-triggered release job and confirm it is green (needs: pytest, tag/version check, consistency guards, clean-venv smoke, publish skip-existing)",
+      "why_pending": "The release job was skipped in run 52869118582 because the ref was main, not a tag; no v0.3.4 tag exists. PyPI 0.3.4 was uploaded manually after green main CI.",
+      "next_step": "After tagging, run the tag workflow (or let the tag push trigger it) and confirm all jobs success, the release job runs the guards/smoke, and twine --skip-existing handles the existing 0.3.4. Record the release run ID."
+    },
+    {
+      "item": "Update README/CHANGELOG to the final measured coverage (91.37 with the report) and the actual independent grade (89.8), or clearly label 91.34 as the pre-report measurement; correct the preemptive 're-audit to 90' if the independent grade remains 89.8.",
+      "why_pending": "The docs currently quote 91.34 (pre-report) and 're-audit to 90'; the final report-present run is 272 passed/91.37 and the independent grade is 89.8.",
+      "next_step": "After finalization, update the docs and the WO-021-report.json consistently; re-run the version-consistency guards."
+    },
+    {
+      "item": "Optionally harden the release guard/tag==HEAD before or after the tag: fail if the report is missing; read/cross-check the independent WO-021-audit.json or an attestation; verify CI run 52869118582 and PyPI hashes; enforce tag commit==HEAD/main; document/verify the scoped PyPI token scope.",
+      "why_pending": "These are LOW process/guard hardening items (R-021-01/02/03/08), not current functional regressions. They would make the release gate fail-closed and non-self-referential.",
+      "next_step": "If hardened, add tests and re-run the full suite/CI; if not, document the residual risk in the finalization report."
+    },
+    {
+      "item": "Re-run the full suite after the report exists and confirm 272 passed/91.37 with 0 skips; re-run the fast subset and the clean-venv wheel smoke if the finalization changes any source/test/pyproject/README/CHANGELOG file.",
+      "why_pending": "The current worktree has 1 skip (report guard) and 91.34%; the final state should be 272 passed/91.37.",
+      "next_step": "Run .venv/bin/python -m pytest -q and the fast subset; record the final counts in the WO-021-report.json and this audit if the finalization changes anything."
+    }
+  ],
+  "conclusion": "WO-021 at 37ae5aa is a genuine, independently verified improvement over the 75 baseline. The prior HIGH F01 sandbox bypass and F02 unbounded-weight DoS are closed with dynamic proof on both source and the installed 0.3.4 wheel; F03 (default scripted suffix), F04 (setup fixtures with allow_write false), F06 (bar_rate clamp/explanation), F07 (half-up), and F08 (--trials validation) are closed with regression tests and dynamic re-runs; F05 (provenance/docs), F09 (UI trace/token/knobs), and F10 (test gaps/fast-subset lane) are substantially closed, with the v0.3.4 tag/report and the tag release job pending finalization and a few documented quirks. The full suite is 271 passed + 1 skipped (the finalization-pending report guard) at 91.34%, or 272 passed at 91.37% with a valid report; the fast subset is 64 passed; CI 52869118582 is green across Python 3.10-3.14 and the fast-subset lane, with the release job skipped (not a tag). PyPI 0.3.4 hashes match dist/ and the current build content, and a clean-venv install of the /tmp-built wheel passes --version, 12/12 compare, report generation, all-command bwrap/no-bwrap fail-closed, and UI fragment/header/query/trace-arm/tokenless-report probes. The independent grade is 89.8/100 (measurement 91, execution 92, security_sandbox 90, ui_front_door 92, docs_release 84, tests 90; simple mean 89.833), +14.8 over the 75 baseline and +5.8 over the 84 prior best. The remaining items are LOW process/guard/pre-existing issues: the release guard skips when the report is absent and trusts a self-reported audit_grade instead of the independent audit JSON (R-021-01/02); the release job does not enforce tag commit==HEAD/main (R-021-03); PyPI 0.3.4 was manually uploaded after green main CI and the tag release job has not run (R-021-04/finalization); the docs quote 91.34/pre-report and a preemptive 're-audit to 90' vs the final 91.37/89.8 (R-021-05); the calculator has an unbounded Pow (R-021-06, pre-existing); absolute paths are rejected (R-021-07, accepted); the scoped token scope is unverifiable (R-021-08); and the one skip is finalization-pending (R-021-09). There is no open HIGH/MEDIUM functional regression in the current worktree. 89.8 rather than 90 reflects the fail-open/self-referential release guard and the unenforced tag==HEAD provenance; hardening those (fail-closed guard, independent-audit cross-check, tag==HEAD) and correcting the docs would justify 90. Finalization must create v0.3.4 on HEAD, write reports/WO-021-report.json with the final evidence (and resolve the guard's >=90/self-report coupling without inflating the independent grade), and run the tag release job; the audit does not penalize those absent finalization steps.",
+  "recommendations_ranked": [
+    "R-021-01/02: Make the release report guard fail-closed when reports/WO-021-report.json is absent and have it cross-check reports/WO-021-audit.json or an attestation (CI run 52869118582, PyPI hashes, clean-venv results) instead of trusting self-reported audit_grade/test_count/coverage/ci_green/tag.",
+    "R-021-03: Enforce tag commit==HEAD/main (or the audited commit) in the release job before build/upload, e.g. fetch/compare the tag and record it in the release report.",
+    "R-021-04/finalization: Tag v0.3.4 on HEAD, write reports/WO-021-report.json with the final evidence, run the tag release job, and confirm green with the skip-existing upload; resolve the guard's >=90/self-report coupling without inflating the independent 89.8 grade.",
+    "R-021-05: Update README/CHANGELOG to the final 91.37% and the actual 89.8 independent grade (or label 91.34 as the pre-report measurement) and correct the preemptive 're-audit to 90'.",
+    "R-021-06: Add a calculator Pow/operand limit or run the calculator in an rlimit/timeout subprocess; add a regression test.",
+    "R-021-07: Document the relative-path requirement for run_command or narrow absolute-path rejection to paths outside the sandbox.",
+    "R-021-08: Document/verify the PyPI token scope and consider environment protection for the release job.",
+    "R-021-09: Create the report before tagging so the guard runs and the full suite is 272 passed/0 skipped; re-run and record the final counts."
+  ]
+}

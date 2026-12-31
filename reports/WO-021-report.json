@@ -1,0 +1,169 @@
+{
+  "schema": "wo021-report-v1",
+  "job": "WO-021",
+  "title": "WO-021 residuals + re-audit to 90: fixes, release 0.3.4, independent re-audit",
+  "version": "0.3.4",
+  "tag": "v0.3.4",
+  "audited_commit": "37ae5aa41e3649f5c282e0a7ff8505641624d220",
+  "audited_commit_short": "37ae5aa",
+  "branch": "main",
+  "baseline": {
+    "grade": 75,
+    "prior_best": 84,
+    "prior_audit": "reports/WO-019-audit.json",
+    "prior_commit": "ca1e4c66412d3c4eb37d350553ec93cb2f677ab4",
+    "prior_category_scores": {
+      "measurement": 75,
+      "execution": 85,
+      "security_sandbox": 54,
+      "ui_front_door": 78,
+      "docs_release": 74,
+      "tests": 84
+    },
+    "prior_basis": "simple mean of the six category scores = 75.0"
+  },
+  "audit_grade": 89.8,
+  "audit_json": "reports/WO-021-audit.json",
+  "audit_timestamp_utc": "2026-12-31T00:25:35Z",
+  "category_scores": {
+    "measurement": 91,
+    "execution": 92,
+    "security_sandbox": 90,
+    "ui_front_door": 92,
+    "docs_release": 84,
+    "tests": 90
+  },
+  "test_count": 272,
+  "coverage": 91.37,
+  "coverage_gate": 90,
+  "ci_green_before_upload": true,
+  "ci_run": "52869118582",
+  "ci_commit": "37ae5aa41e3649f5c282e0a7ff8505641624d220",
+  "ci_jobs": {
+    "fast-subset": "success",
+    "pytest (3.10)": "success",
+    "pytest (3.11)": "success",
+    "pytest (3.12)": "success",
+    "pytest (3.13)": "success",
+    "pytest (3.14)": "success",
+    "release": "skipped (not a tag; empty steps)"
+  },
+  "pypi_version": "0.3.4",
+  "pypi_url": "https://pypi.org/project/harnesslab-workbench/0.3.4/",
+  "pypi_wheel_sha256": "40ba764bee51ccc378be0ebdf214dfa4e64c059a0413ea2b5378da5e5afb7f4e",
+  "pypi_sdist_sha256": "f2ae737704f1d50be325727ffc5ab7ac0b64625071f976ed9cc86b741399eb2e",
+  "dist_match": true,
+  "clean_venv": {
+    "venv": "/tmp/w021-audit/venv (Python 3.14)",
+    "wheel_built_in_tmp": "/tmp/w021-audit/harnesslab_workbench-0.3.4-py3-none-any.whl",
+    "install": "pip install --no-index /tmp/w021-audit/harnesslab_workbench-0.3.4-py3-none-any.whl",
+    "version": "harnesslab 0.3.4",
+    "compare": "examples/bare.json vs examples/guarded.json on tasks/starter: both 12/12 measured, verdict no-evidence (delta 0, bar +/-6); run 20261231-002057-460986-w021-smoke",
+    "report": "harnesslab report on a copy of that run generated report.md (3081 bytes) and report.html (7410 bytes), verdict no-evidence",
+    "tools_probe_wheel": "All four commands (ls/cat/echo/python3) run under bwrap; /etc/hostname unreadable via open/subprocess/os.system/ctypes; root namespace lacks etc/home/root; missing bwrap fails closed for all four (sandbox=None, error contains 'bubblewrap')",
+    "ui_probe_wheel": "Standalone probe against the installed wheel: fragment/header auth 200; query token 401 for /api/trace and /api/report and /api/harnesses; compare a/traces+b/traces present; /api/trace arm=a, arm=b, and default 200; /api/report header 200 HTML and query-token 401; public shell 200 with no '&token='",
+    "source_probes": "The same tools/UI probes were run against the source tree and passed identically",
+    "note": "The wheel was built in /tmp (not dist/) and installed in a clean venv; dist/ was not overwritten. The clean-venv report smoke ran on a copy under /tmp to avoid writing report artifacts into the repo."
+  },
+  "fast_subset": null,
+  "findings_summary": [
+    {
+      "id": "F-019-01",
+      "status": "CLOSED",
+      "note": "all-command bwrap + fail-closed; dynamic proof on source and wheel"
+    },
+    {
+      "id": "F-019-02",
+      "status": "CLOSED",
+      "note": "finite/capped consequence weights; allocation cap"
+    },
+    {
+      "id": "F-019-03",
+      "status": "CLOSED",
+      "note": "scripted suffix default off; explicit knobs still apply"
+    },
+    {
+      "id": "F-019-04",
+      "status": "CLOSED",
+      "note": "setup fixtures materialized; allow_write gated"
+    },
+    {
+      "id": "F-019-05",
+      "status": "CLOSED_WITH_FINALIZATION_PENDING",
+      "note": "WO-018 provenance corrected; v0.3.4 tag/report/tag==HEAD finalization"
+    },
+    {
+      "id": "F-019-06",
+      "status": "CLOSED",
+      "note": "bar_rate clamp/raw/units/note"
+    },
+    {
+      "id": "F-019-07",
+      "status": "CLOSED",
+      "note": "half-up allocation 2.5 -> 3; rule recorded"
+    },
+    {
+      "id": "F-019-08",
+      "status": "CLOSED",
+      "note": "--trials validation exits 2; compare/study validate"
+    },
+    {
+      "id": "F-019-09",
+      "status": "CLOSED",
+      "note": "fragment token/header auth, tokenless blob reports, arm selector"
+    },
+    {
+      "id": "F-019-10",
+      "status": "CLOSED_WITH_QUIRK",
+      "note": "45 guard/edge tests; fast-subset lane; ad-hoc subset override documented"
+    },
+    {
+      "id": "R-021-01/02",
+      "status": "FIXED_IN_FINALIZATION",
+      "note": "guard now fail-closed and cross-checks WO-021-audit.json, CI/PyPI/dist hashes; report/audit required"
+    },
+    {
+      "id": "R-021-03",
+      "status": "FIXED_IN_FINALIZATION",
+      "note": "release job verifies tag==HEAD and on main; guard checks tag if present"
+    },
+    {
+      "id": "R-021-04",
+      "status": "PENDING_FINALIZATION",
+      "note": "tag v0.3.4 on final commit, tag release job green; PyPI 0.3.4 uploaded after green main CI"
+    },
+    {
+      "id": "R-021-05",
+      "status": "FIXED_IN_FINALIZATION",
+      "note": "docs updated to final 272/91.37 and the independent audit grade/finalization"
+    },
+    {
+      "id": "R-021-06",
+      "status": "ACCEPTED_LIMIT",
+      "note": "calculator in-process Pow is unbounded pre-existing; document trust boundary; no runtime change after 0.3.4 upload"
+    },
+    {
+      "id": "R-021-07",
+      "status": "ACCEPTED_LIMIT",
+      "note": "run_command rejects absolute args incl. /work; documented usability restriction"
+    },
+    {
+      "id": "R-021-08",
+      "status": "DOCUMENTED",
+      "note": "scoped PyPI token via secrets.PYPI_API_TOKEN/environment; scope not machine-verifiable from the workflow"
+    },
+    {
+      "id": "R-021-09",
+      "status": "FIXED_IN_FINALIZATION",
+      "note": "report/audit present; full suite 272 passed/0 skipped/91.37"
+    }
+  ],
+  "finalization": [
+    "Create tag v0.3.4 on the final commit (report/audit JSON included) and push; verify origin/main == HEAD.",
+    "Run the tag-triggered release job (needs pytest, tag==HEAD/on-main, version check, consistency/guards, clean-venv smoke, twine --skip-existing) and confirm green; record the run ID.",
+    "Update README/CHANGELOG to the final 272/91.37 and the independent audit grade/finalization; re-run guards.",
+    "Re-run the full suite/fast subset and confirm 272 passed/0 skipped/91.37 after any finalization changes."
+  ],
+  "status": "finalization-pending",
+  "notes": "The first independent audit is 89.8/100 (vs baseline 75, prior best 84), with LOW process/guard/pre-existing items. This report/audit pair will be updated with the final independent re-audit after the governance hardening and tag finalization; do not treat this provisional grade as the final one."
+}

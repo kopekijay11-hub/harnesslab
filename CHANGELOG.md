@@ -2,7 +2,7 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
-## [0.3.4] - 2026-12-30 (WO-021 residuals + re-audit to 90)
+## [0.3.4] - 2026-12-30 (WO-021 residuals + independent re-audit)
 
 ### Fixed
 - **F01 scope: every allowlisted `run_command` under bwrap.** `ls`, `cat`,

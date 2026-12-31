@@ -171,8 +171,9 @@ pytest`) are the authoritative gates.
   corrected build; the workflow no longer uploads in parallel with the test
   matrix. See `reports/WO-020-report.json` for that deviation record.
 - Coverage is 91.34% locally on Python 3.14 with 272 tests (full matrix in
-  CI); the gate is 90. The WO-021 report JSON records the final test/coverage,
-  CI/PyPI evidence, and the independent re-audit grade.
+  CI); the gate is 90. `reports/WO-021-report.json` and
+  `reports/WO-021-audit.json` record the final test/coverage, CI/PyPI evidence,
+  tag/HEAD provenance, and the independent re-audit grade/finalization.
 
 ## Verdict semantics (WO-002 Part 1)
 
