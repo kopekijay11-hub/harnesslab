@@ -5,6 +5,8 @@ counts; no target pass count; the actual verdict is reported whatever it is.
 
 from __future__ import annotations
 
+import math
+
 import hashlib
 import json
 import os
@@ -368,20 +370,30 @@ MAX_ALLOCATED_TRIALS = 100000
 MAX_TRIALS = 100000
 
 
+def _round_half_up(value: float) -> int:
+    """Round a non-negative value half-up (2.5 -> 3, not Python's banker's 2).
+
+    The allocation rule is preregistered and must be deterministic and
+    explicit; WO-019-F07 flagged the ambiguity of Python's round().
+    """
+    return int(math.floor(value + 0.5))
+
+
 def _allocate_trials(base_trials: int, task_weights: dict[str, float]) -> tuple[dict[str, int], str]:
     """Preregistered proportional trial allocation: each task gets
-    max(1, round(base_trials * consequence_weight)) trials. Uniform when all
+    max(1, half-up(base_trials * consequence_weight)) trials. Uniform when all
     weights are 1.0 (backward compatible). Deterministic from base trials +
     weights, recorded in the report so the allocation is auditable. The result
     is capped at MAX_ALLOCATED_TRIALS so a large weight cannot request an
-    unbounded number of trials (WO-020-F02)."""
+    unbounded number of trials (WO-020-F02).
+    """
     if all(w == 1.0 for w in task_weights.values()):
         return {tid: base_trials for tid in task_weights}, (
             f"uniform {base_trials} trials/task (all consequence weights == 1.0)")
     allocation: dict[str, int] = {}
     capped: list[str] = []
     for tid, w in task_weights.items():
-        n = max(1, round(base_trials * w))
+        n = max(1, _round_half_up(base_trials * w))
         if n > MAX_ALLOCATED_TRIALS:
             n = MAX_ALLOCATED_TRIALS
             capped.append(tid)
@@ -390,7 +402,8 @@ def _allocate_trials(base_trials: int, task_weights: dict[str, float]) -> tuple[
         rule = (f"proportional capped at {MAX_ALLOCATED_TRIALS} trials/task for: "
                 + ", ".join(capped))
     else:
-        rule = f"proportional: max(1, round({base_trials} * consequence_weight)) trials/task"
+        rule = (f"proportional: max(1, half-up({base_trials} * consequence_weight)) "
+                "trials/task")
     return allocation, rule
 
 

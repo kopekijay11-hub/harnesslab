@@ -2,6 +2,54 @@
 
 All notable changes to `harnesslab-workbench` are documented in this file.
 
+## [0.3.4] - 2026-12-30 (WO-021 residuals + re-audit to 90)
+
+### Fixed
+- **F01 scope: every allowlisted `run_command` under bwrap.** `ls`, `cat`,
+  `echo`, and `python3` all run inside the same bubblewrap OS sandbox (whole
+  process tree; /work rw; system/interpreter read-only; /etc, /home, /root not
+  mounted). Non-python binaries outside /usr get their prefix and
+  LD_LIBRARY_PATH binds; missing bubblewrap fails closed for every command.
+  Guards cover non-python confinement, symlink escapes, no-bwrap fail-closed,
+  and prefix/LD_LIBRARY_PATH binding.
+- **F06/F09 token URL.** The UI token is carried in the URL fragment
+  (`/#token=...`), never in the query; the page reads it, strips it from the
+  address bar, and sends it in `X-HarnessLab-Token`. Query tokens are rejected.
+  Report links are tokenless (fetch with the header, open as a blob). The CLI
+  prints the fragment URL. Guards cover header-only auth, public shell, and
+  tokenless report wiring.
+- **F07 allocation rounding.** Consequence allocation now uses half-up rounding
+  (2.5 -> 3) instead of Python's banker's rounding; the rule string says
+  "half-up". Affects half-integer consequence weights from 0.3.1 onward.
+- **F10 coverage-gate scope.** CI has a `fast-subset` job that runs edge/subset
+  tests with `-o addopts=""` (no global coverage gate), so a subset cannot fail
+  the build solely for not executing every file. The full matrix remains the
+  authoritative gate; the release job `needs: pytest`.
+- **Release gate / provenance.** Release requires the full pytest matrix
+  (`needs: pytest`), verifies the tag matches the package version, and builds/
+  checks/smokes before `twine upload` with the scoped token. Added the WO-021
+  report JSON and release/report guard tests. This closes the WO-020 0.3.2
+  parallel-upload deviation.
+
+### Changed
+- Bumped package version to `0.3.4`.
+- Test suite: 227 -> 272 tests (+45 WO-021 guard/edge tests); coverage
+  85.17% -> 91.34% locally on Python 3.14; gate raised 84 -> 90.
+- Allocation rule string changed from `round(...)` to `half-up(...)`.
+- Docs: README/CHANGELOG test counts, fragment-token URL, all-command bwrap,
+  fast-subset lane, release provenance, and the 0.3.2/0.3.3 deviation record.
+
+### Added
+- WO-021 guard/edge tests: importer edges, UI token/report/arm edges, CLI
+  usage/option/engine-error edges, study helper edges, tools runner/calculator
+  edges, release workflow/report guards, and the independent re-audit.
+
+### Note
+- Allocation rounding is a behavior change: 0.3.1-0.3.3 used Python's `round`
+  (banker's rounding for half-integers); 0.3.4 uses half-up. This can add one
+  trial to tasks with a half-integer weight (e.g. 2.5 -> 3). The allocation
+  rule is recorded in every comparison for auditability.
+
 ## [0.3.3] - 2026-12-30 (WO-020 CI correction)
 
 ### Fixed
@@ -74,9 +122,11 @@ All notable changes to `harnesslab-workbench` are documented in this file.
   (default `1.0`, must be > 0), validated in `config.py` and exposed through
   `harnesslab import-tasks` (CSV/JSON/Markdown) and the UI import preview.
 - **Preregistered proportional trial allocation**: each task gets
-  `max(1, round(base_trials * consequence_weight))` trials per arm, recorded in
-  the comparison report (`consequence.task_trials`, `consequence.task_weights`,
-  `consequence.allocation_rule`). Uniform when all weights are `1.0`.
+  `max(1, half-up(base_trials * consequence_weight))` trials per arm, recorded
+  in the comparison report (`consequence.task_trials`,
+  `consequence.task_weights`, `consequence.allocation_rule`). Uniform when all
+  weights are `1.0`. (0.3.1-0.3.3 used Python's `round`, i.e. banker's rounding
+  for half-integers; 0.3.4 switches to half-up and records the rule.)
 - **Weighted verdict beside unweighted**: `comparison.json` verdict line and
   `consequence.weighted` report each arm's weighted pass rate
   (`sum(weight * pass_rate) / sum(weight)`) beside the unweighted rate, plus

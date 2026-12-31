@@ -339,9 +339,10 @@ def _ui_main(argv: list[str]) -> int:
 
     token = secrets.token_urlsafe(32)
     httpd = make_server(args.host, args.port, token, args.allow_ollama)
-    url = "http://" + args.host + ":" + str(args.port) + "/?token=" + token
+    url = "http://" + args.host + ":" + str(args.port) + "/#token=" + token
     print("HarnessLab UI: " + url)
-    print("open the URL above; every API request carries this token")
+    print("open the URL above; the token is in the URL fragment (not sent to the server) "
+          "and every API request carries it in the X-HarnessLab-Token header")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

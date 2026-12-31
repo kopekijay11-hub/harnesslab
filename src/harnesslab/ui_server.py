@@ -87,10 +87,14 @@ def _token_ok(provided: str | None, expected: str) -> bool:
 
 
 def _extract_token(headers, query) -> str:
-    provided = headers.get("X-HarnessLab-Token")
-    if provided:
-        return provided
-    return query.get("token", [""])[0]
+    """Return the bearer token from the header only.
+
+    The UI puts the token in the URL fragment (#token=...), which browsers do
+    not send to the server or include in Referer headers. API calls carry it
+    in X-HarnessLab-Token. Query-string tokens are rejected so a token cannot
+    leak into access logs, histories, or shared links (WO-021).
+    """
+    return headers.get("X-HarnessLab-Token") or ""
 
 
 def _run_verdict_line_from_summary(summary: dict) -> str:
@@ -516,8 +520,10 @@ class _Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/" or path == "/index.html":
-            if not self._authenticated():
-                return
+            # Static shell: it contains no token. The page reads the token from
+            # the URL fragment and sends it in headers; serving the shell
+            # without a token keeps the fragment (and the token) out of the
+            # request line, access logs, and Referer headers (WO-021).
             self._send_html(PAGE_HTML)
             return
         if not self._authenticated():
@@ -767,6 +773,14 @@ PAGE_HTML = """<!DOCTYPE html>
       </thead>
       <tbody id="taskBody"></tbody>
     </table>
+    <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+      <label for="traceArm">Trace arm</label>
+      <select id="traceArm">
+        <option value="auto">Auto (A then B)</option>
+        <option value="a">A</option>
+        <option value="b">B</option>
+      </select>
+    </div>
     <div id="traceArea"></div>
   </div>
 
@@ -897,8 +911,16 @@ PAGE_HTML = """<!DOCTYPE html>
 <script>
 (function () {
   var token = (function () {
-    var m = window.location.search.match(/[?&]token=([^&]*)/);
-    return m ? decodeURIComponent(m[1]) : "";
+    var hash = window.location.hash || "";
+    var m = hash.match(/^#?token=([^&]*)/);
+    var value = m ? decodeURIComponent(m[1]) : "";
+    if (value) {
+      // The token lives in the URL fragment, which browsers do not send to
+      // servers or include in Referer headers. Remove it from the address
+      // bar/history after reading it (WO-021).
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    return value;
   })();
 
   function api(path, method, body) {
@@ -1162,21 +1184,43 @@ PAGE_HTML = """<!DOCTYPE html>
     return '<span class="badge badge-unmeasured">unmeasured</span>';
   }
 
-  function reportUrl(runDir) {
-    return "/api/report?run_dir=" + encodeURIComponent(runDir) + "&token=" + encodeURIComponent(token);
+  function fetchReportHtml(runDir) {
+    return fetch("/api/report?run_dir=" + encodeURIComponent(runDir), {
+      headers: { "X-HarnessLab-Token": token }
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().then(function (json) {
+          throw new Error((json && json.error) || "request failed (" + resp.status + ")");
+        }, function () {
+          throw new Error("request failed (" + resp.status + ")");
+        });
+      }
+      return resp.text();
+    });
+  }
+
+  function openReport(runDir) {
+    fetchReportHtml(runDir).then(function (html) {
+      var blob = new Blob([html], { type: "text/html" });
+      var url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    }).catch(function (err) {
+      setError("Report failed: " + escapeHtml(err.message));
+    });
   }
 
   function renderCompare(report) {
     verdictLine.innerHTML = escapeHtml(report.verdict_line || "");
     if (report.report_dir) {
-      var aLink = document.createElement("a");
-      aLink.href = reportUrl(report.report_dir);
-      aLink.target = "_blank";
-      aLink.className = "report-btn";
-      aLink.style.marginLeft = "12px";
-      aLink.style.fontSize = "13px";
-      aLink.textContent = "View one-page report";
-      verdictLine.appendChild(aLink);
+      var aBtn = document.createElement("button");
+      aBtn.type = "button";
+      aBtn.className = "report-btn";
+      aBtn.style.marginLeft = "12px";
+      aBtn.style.fontSize = "13px";
+      aBtn.textContent = "View one-page report";
+      aBtn.addEventListener("click", function () { openReport(report.report_dir); });
+      verdictLine.appendChild(aBtn);
     }
     resultsCard.style.display = "block";
     taskBody.innerHTML = "";
@@ -1251,6 +1295,7 @@ PAGE_HTML = """<!DOCTYPE html>
 
   function showTrace(taskId) {
     traceArea.innerHTML = "";
+    var arm = ($("traceArm") ? $("traceArm").value : "auto") || "auto";
     api("/api/history", "GET").then(function (res) {
       var runs = res.runs || [];
       var latest = runs.find(function (r) { return r.type === "compare" && r.readable; });
@@ -1260,12 +1305,18 @@ PAGE_HTML = """<!DOCTYPE html>
         return;
       }
       var base = latest.dir;
-      fetchTrace(taskId, base, "a").then(function () {}, function () {
-        fetchTrace(taskId, base, "b").then(function () {}, function () {
-          traceArea.innerHTML = '<div class="error">Trace not found for task ' + escapeHtml(taskId) + '.</div>';
-          traceArea.className = "trace open";
+      function fail() {
+        traceArea.innerHTML = '<div class="error">Trace not found for task ' + escapeHtml(taskId) +
+          (arm === "auto" ? "." : " in arm " + escapeHtml(arm) + ".") + '</div>';
+        traceArea.className = "trace open";
+      }
+      if (arm === "a" || arm === "b") {
+        fetchTrace(taskId, base, arm).then(function () {}, fail);
+      } else {
+        fetchTrace(taskId, base, "a").then(function () {}, function () {
+          fetchTrace(taskId, base, "b").then(function () {}, fail);
         });
-      });
+      }
     }).catch(function (err) {
       traceArea.innerHTML = '<div class="error">Could not load run history: ' + escapeHtml(err.message) + '</div>';
       traceArea.className = "trace open";
@@ -1344,7 +1395,7 @@ PAGE_HTML = """<!DOCTYPE html>
         var verdictHtml = r.readable ? escapeHtml(r.verdict_line || "") : '<span class="unreadable">unreadable</span>';
         var reportCell = "";
         if (r.type === "compare" && r.readable && r.dir) {
-          reportCell = '<a class="report-link" href="' + escapeHtml(reportUrl(r.dir)) + '" target="_blank" onclick="event.stopPropagation()">View report</a>';
+          reportCell = '<button type="button" class="report-link" data-report="' + escapeHtml(r.dir) + '">View report</button>';
         }
         tr.innerHTML = '<td>' + escapeHtml(r.run_id) + '</td><td>' + escapeHtml(r.type || "") + '</td><td>' + verdictHtml + '</td><td>' + reportCell + '</td>';
         if (r.type === "compare" && r.readable) {
@@ -1410,12 +1461,18 @@ PAGE_HTML = """<!DOCTYPE html>
     });
   }
 
-  // wire capture buttons via delegation
+  // wire capture/report buttons via delegation
   taskBody.addEventListener("click", function (e) {
     var btn = e.target.closest ? e.target.closest("button.capture") : null;
     if (!btn) return;
     e.preventDefault();
     captureTask(btn);
+  });
+  historyBody.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("button.report-link") : null;
+    if (!btn) return;
+    e.preventDefault();
+    openReport(btn.getAttribute("data-report"));
   });
 
   runBtn.addEventListener("click", runCompare);
@@ -1496,8 +1553,16 @@ PAGE_HTML = """<!DOCTYPE html>
     });
   });
 
-  loadOptions();
-  loadHistory();
+  if (!token) {
+    var box = document.getElementById("errorBox");
+    if (box) {
+      box.textContent = "No UI token found. Open the URL printed by `harnesslab ui` (it ends in #token=...).";
+      box.style.display = "block";
+    }
+  } else {
+    loadOptions();
+    loadHistory();
+  }
 })();
 </script>
 </body>

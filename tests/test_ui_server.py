@@ -124,12 +124,30 @@ def test_harnesses_endpoint_requires_token(tmp_path, monkeypatch):
     assert body["harnesses"][0]["name"] == "bare"
 
 
-def test_token_via_query_param(tmp_path, monkeypatch):
+def test_token_via_query_param_rejected(tmp_path, monkeypatch):
+    # WO-021: query-string tokens are rejected; the token must be in the
+    # X-HarnessLab-Token header (the UI uses the URL fragment, not the query).
     server, port, token, root = _start_server(tmp_path, monkeypatch)
     _write_harness(root, "bare")
     status, body = _request(port, None, "GET",
                             "/api/harnesses?token=" + token)
+    assert status == 401, (status, body)
+    # The same token in the header is still accepted.
+    status, body = _request(port, token, "GET", "/api/harnesses")
     assert status == 200
+
+
+def test_page_served_without_token_but_api_requires_token(tmp_path, monkeypatch):
+    server, port, token, root = _start_server(tmp_path, monkeypatch)
+    # The static shell is public (no token in it); the fragment token is read
+    # by the page's JS and sent in headers.
+    status, headers, html = _fetch(port, None, "/")
+    assert status == 200
+    assert headers.get("Content-Type", "").startswith("text/html")
+    assert "location.hash" in html
+    # Every API endpoint still requires the token.
+    status, body = _request(port, None, "GET", "/api/harnesses")
+    assert status == 401
 
 
 def test_path_traversal_refused(tmp_path, monkeypatch):

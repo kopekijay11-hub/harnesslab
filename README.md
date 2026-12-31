@@ -23,10 +23,12 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   values fail loudly, never silently ignored).
 - Built-in sandbox-confined tools: read_file, write_file, list_dir, run_command
   (argv allowlist: ls, cat, echo, python3 with an in-sandbox script; no shell;
-  timeout enforced; **not a full OS sandbox** — python3 scripts run in a
-  fail-closed wrapper whose open()/os.open() reject anything outside the sandbox
-  root (plus the Python install needed for imports), and allowlisted commands
-  reject absolute/escape path args), calculator (safe AST evaluation, never eval()).
+  timeout enforced; every allowlisted command runs under a bubblewrap OS sandbox
+  — the whole process tree is confined to the per-task sandbox at /work plus
+  read-only system/interpreter binds, with /etc, /home, and /root not mounted.
+  If bubblewrap is unavailable the command fails closed rather than running
+  unconfined; absolute/escape path args are rejected as defense in depth),
+  calculator (safe AST evaluation, never eval()).
 - Agent loop with three providers: `scripted` (deterministic fake model driven by
   a per-task script — what tests and acceptance use), `ollama` (HTTP to
   localhost Ollama, opt-in for real-model runs; unit-tested with fakes, and
@@ -64,7 +66,7 @@ wrong. HarnessLab makes that loop visible and repeatable without writing code.
   venue, session). Also viewable in the web UI via the **View report** link
   on past compare runs and the **View one-page report** link after a run.
 - Example harnesses: `examples/bare.json`, `examples/guarded.json` (scripted), `examples/openai-compatible.json` (OpenAI-compatible API provider), plus `examples/wo004-arm-*.json` and `examples/wo005-arm-*.json` (ollama study arms; real-model runs are opt-in).
-- Hermetic pytest suite (227 tests; tmp dirs only; no network, no Ollama, no corpus).
+- Hermetic pytest suite (272 tests; tmp dirs only; no network, no Ollama, no corpus).
 
 ## Hard rules
 
@@ -93,7 +95,7 @@ After building with `python -m build` (or downloading a release wheel):
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install dist/harnesslab_workbench-0.3.3-py3-none-any.whl
+.venv/bin/pip install dist/harnesslab_workbench-0.3.4-py3-none-any.whl
 .venv/bin/harnesslab --help
 ```
 
@@ -150,11 +152,27 @@ Run the test suite:
 .venv/bin/python -m pytest tests/ -q
 ```
 
-Hermetic: 227 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
+Hermetic: 272 tests, tmp dirs only, no network, no Ollama, no corpus (local fake HTTP server only for provider-preflight tests).
 
-Run the full suite for the coverage gate; single-file/subset runs use
-`--no-cov` (subset coverage-gate failures are a gate-scope quirk, not test
-failures).
+Run the full suite for the coverage gate (90% enforced in `pyproject.toml`);
+subset runs use `pytest -q -o addopts="" <files>` or `--no-cov`. CI has a
+dedicated `fast-subset` job that runs the new/edge tests without the global
+coverage gate, so a subset cannot fail the build solely for not executing every
+file. The full matrix (Python 3.10-3.14) and the release job (which `needs:
+pytest`) are the authoritative gates.
+
+### Release provenance and CI
+
+- 0.3.4 is requested and published as 0.3.4. The release job is gated on the
+  full pytest matrix (`needs: pytest`) and builds/checks/smokes before
+  `twine upload` with the scoped `PYPI_API_TOKEN` secret, so CI is green before
+  any PyPI upload. The tag `v0.3.4` is created on the release commit/HEAD.
+- Earlier history: 0.3.2 was requested but 0.3.3 was published after the
+  corrected build; the workflow no longer uploads in parallel with the test
+  matrix. See `reports/WO-020-report.json` for that deviation record.
+- Coverage is 91.34% locally on Python 3.14 with 272 tests (full matrix in
+  CI); the gate is 90. The WO-021 report JSON records the final test/coverage,
+  CI/PyPI evidence, and the independent re-audit grade.
 
 ## Verdict semantics (WO-002 Part 1)
 
@@ -290,7 +308,7 @@ harnesslab import-nemesis examples/nemesis-battery-sample.json --out tasks/nemes
 
 ## WO-004.3 (preparation; no model run)
 
-- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 227 tests).
+- Interleaved paired trials, provider timeout/health/retry, capture of Ollama FAIL traces with dedupe. Tests: 111 passed at WO-004.3 (current suite: 272 tests).
 - Session-3 amendment draft: `reports/WO-004-preregistration-amendment-session3.md` (DRAFT; operator go required before any trial). WO-004.3 report: `reports/WO-004.3-report.md`.
 
 ## WO-005 prep (no model run)
@@ -351,7 +369,8 @@ http.server, no build step, no external assets or CDN) that is a front door
 over the same `run`/`compare`/`scorecard`/`capture` engine -- it never shells
 out and never reimplements verdict logic.
 
-Open the printed URL (default `http://127.0.0.1:8765/?token=<token>`), then:
+Open the printed URL (default `http://127.0.0.1:8765/#token=<token>`; the token
+is in the URL fragment), then:
 
 1. Pick harness A and harness B from the `examples/` dropdowns.
 2. Pick a task set from the `tasks/` dropdown (task counts shown).
@@ -381,10 +400,20 @@ appear in the A/B dropdowns without restarting the server.
 - The server binds `127.0.0.1` only. A non-localhost `--host` is refused
   unless `--allow-remote` is passed, which prints a plain-English warning that
   anyone who can reach the port can run tasks.
-- Every launch generates one random token carried in the printed URL. Every API
-  request must present it (header `X-HarnessLab-Token` or query `?token=`),
-  compared in constant time; no token or wrong token returns 401 with a plain
-  message. This stops other web pages on the machine from driving the UI.
+- Every launch generates one random token carried in the printed URL's fragment
+  (`#token=...`). Fragments are not sent to the server and are not included in
+  Referer headers; the page reads the token, strips it from the address bar,
+  and sends it on every API request in the `X-HarnessLab-Token` header
+  (constant-time compare). Query-string tokens are rejected, so a token cannot
+  leak into access logs, histories, or shared report links; no token or wrong
+  token returns 401 with a plain message. This stops other web pages on the
+  machine from driving the UI.
+- Report links are tokenless: the UI fetches `/api/report` with the token header
+  and opens the HTML as a blob, so report links/history do not contain the
+  token.
+- Per-task traces can be opened for arm A, arm B, or auto (A then B) via the
+  **Trace arm** control; compare runs store each arm under `a/traces` and
+  `b/traces`.
 - A harness whose provider is `ollama` cannot be run from the UI unless the
   server was launched with `--allow-ollama` (default off). Without that flag the
   API refuses with HTTP 403 and a plain message.
@@ -393,6 +422,9 @@ appear in the A/B dropdowns without restarting the server.
 
 - Stdlib only at runtime; deterministic verdicts only; the UI displays engine
   verdicts, never computes its own.
+- `run_command` is OS-confined by bubblewrap for every allowlisted command and
+  fails closed when bubblewrap is unavailable; file tools are path/symlink
+  confined by the sandbox resolver.
 - Every number is counted from traces on disk (MEASURED) or labelled DERIVED;
   denominators and unmeasured appear beside rates on the page too.
 
@@ -494,6 +526,6 @@ We run structured A/B harness evaluations using your real tasks (imported via CS
 - `examples/bare.json`, `examples/guarded.json`, `examples/openai-compatible.json` — example harnesses (scripted and OpenAI-compatible);
   `examples/customer-tasks-sample.csv` — sample import file;
   `examples/wo004-arm-*.json`, `examples/wo005-arm-*.json` — Ollama study arms.
-- `tests/` — hermetic pytest suite (227 tests; corpus-dependency class HERMETIC).
+- `tests/` — hermetic pytest suite (272 tests; corpus-dependency class HERMETIC).
 - `runs/` — generated run/compare/scorecard output (git-ignored).
 - `.venv/` — local dev virtualenv (git-ignored).

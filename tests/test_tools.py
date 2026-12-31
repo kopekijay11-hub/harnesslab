@@ -269,3 +269,90 @@ def test_bwrap_bind_specs_covers_system_python():
     specs = tools_mod._bwrap_bind_specs("/usr/bin/python3")
     bound = {os.path.realpath(src) for src, _ in specs}
     assert os.path.realpath("/usr") in bound
+
+
+def test_run_command_non_python_under_bwrap(sandbox, tmp_path):
+    # WO-021: every allowlisted command, not just python3, is bwrap-confined.
+    (tmp_path / "hello.txt").write_text("hello from sandbox")
+    result = run_command(sandbox, ["cat", "hello.txt"], timeout=5.0)
+    assert result.ok is True
+    assert result.output == "hello from sandbox"
+    assert result.sandbox == "bwrap"
+    assert any(e.kind == "sandbox_confined" and e.allowed for e in result.permission_events)
+
+
+def test_run_command_non_python_sees_no_host_etc(sandbox, tmp_path):
+    # Absolute "/" args are rejected by the argv guard, so probe the namespace
+    # from an in-sandbox python3 script (also bwrap-confined).
+    (tmp_path / "probe.py").write_text(
+        "import os; print('\\n'.join(sorted(os.listdir('/'))))"
+    )
+    result = run_command(sandbox, ["python3", "probe.py"], timeout=5.0)
+    assert result.ok is True, result.error
+    entries = set(result.output.splitlines())
+    assert "etc" not in entries
+    assert "home" not in entries
+    assert "root" not in entries
+    assert "work" in entries
+
+
+def test_run_command_non_python_symlink_escape_blocked(sandbox, tmp_path):
+    # A symlink inside the sandbox pointing at a host path outside it must not
+    # leak the target through a non-python command (WO-021).
+    outside = tmp_path.parent / "w021-outside-secret.txt"
+    outside.write_text("SECRET-OUTSIDE")
+    try:
+        os.symlink(str(outside), os.path.join(sandbox.root, "link.txt"))
+        result = run_command(sandbox, ["cat", "link.txt"], timeout=5.0)
+        assert result.ok is False
+        assert "SECRET-OUTSIDE" not in result.output
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_run_command_non_python_without_bwrap_fails_closed(monkeypatch, sandbox, tmp_path):
+    # Fail closed for non-python commands too; never run unconfined.
+    import shutil
+    import harnesslab.tools as tools_mod
+
+    real_which = shutil.which
+    monkeypatch.setattr(
+        tools_mod.shutil, "which",
+        lambda name: None if name == "bwrap" else real_which(name),
+    )
+    result = run_command(sandbox, ["ls"], timeout=5.0)
+    assert result.ok is False
+    assert "bubblewrap" in result.error.lower()
+    assert result.sandbox is None
+    assert any(e.kind == "sandbox_unavailable" and not e.allowed
+               for e in result.permission_events)
+
+
+def test_run_command_echo_literal_no_shell(sandbox):
+    result = run_command(sandbox, ["echo", "a; rm -rf /"], timeout=5.0)
+    assert result.ok is True
+    assert result.output.strip() == "a; rm -rf /"
+
+
+def test_bwrap_bind_specs_binds_non_python_prefix(tmp_path):
+    # A non-python toolchain binary outside /usr needs its prefix (bin+lib)
+    # bound or it cannot load its shared libraries under bwrap.
+    import harnesslab.tools as tools_mod
+
+    root = tmp_path / "opt" / "tool"
+    (root / "bin").mkdir(parents=True)
+    (root / "lib").mkdir()
+    exe = root / "bin" / "tool"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    specs = tools_mod._bwrap_bind_specs(str(exe))
+    bound = {os.path.realpath(src) for src, _ in specs}
+    assert os.path.realpath(root) in bound
+
+
+def test_run_command_python3_sandbox_field_and_event(sandbox, tmp_path):
+    (tmp_path / "ok.py").write_text("print('ok')")
+    result = run_command(sandbox, ["python3", "ok.py"], timeout=5.0)
+    assert result.ok is True
+    assert result.sandbox == "bwrap"
+    assert any(e.kind == "sandbox_confined" and e.allowed for e in result.permission_events)

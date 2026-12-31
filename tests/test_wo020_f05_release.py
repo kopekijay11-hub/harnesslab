@@ -38,13 +38,29 @@ def _current_version():
     return version
 
 
+def _previous_version():
+    changelog = _read("CHANGELOG.md")
+    versions = re.findall(r'^## \[([^\]]+)\]', changelog, re.M)
+    assert len(versions) >= 2, "CHANGELOG must have a current and previous version"
+    return versions[1]
+
+
 def test_version_consistency():
     version = _current_version()
     dist_files = [f for f in glob.glob(os.path.join(ROOT, "dist", "*"))
                   if f.endswith((".whl", ".tar.gz"))]
     if dist_files:
+        allowed = {version, _previous_version()}
+        seen = set()
         for f in dist_files:
-            assert version in os.path.basename(f), f"stale dist artifact: {f}"
+            base = os.path.basename(f)
+            found = set(re.findall(r'\d+\.\d+\.\d+', base))
+            assert found & allowed, f"stale dist artifact: {f} (allowed: {sorted(allowed)})"
+            seen |= found
+        # A dist directory must contain the current build; the immediately
+        # preceding release may remain as a superseded artifact, but older
+        # versions (or a missing current build) fail loudly.
+        assert version in seen, f"dist lacks current version {version}"
 
 
 def test_wo018_report_provenance_corrected():

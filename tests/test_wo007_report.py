@@ -188,9 +188,11 @@ def test_ui_report_endpoint_and_link(tmp_path, monkeypatch):
         except urllib.error.HTTPError as exc:
             assert exc.code == 401
 
-        # Authenticated -> 200 HTML report
+        # Authenticated via header (the UI sends the fragment token in this
+        # header); query-string tokens are rejected (WO-021).
         req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/report?run_dir={rel_run_dir}&token={token}"
+            f"http://127.0.0.1:{port}/api/report?run_dir={rel_run_dir}",
+            headers={"X-HarnessLab-Token": token},
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.status == 200
@@ -200,13 +202,24 @@ def test_ui_report_endpoint_and_link(tmp_path, monkeypatch):
             assert "33/60" in body
             assert "t12-approval-before-write-gate" in body
 
-        # Main UI page has report button/link wiring
-        req_page = urllib.request.Request(f"http://127.0.0.1:{port}/?token={token}")
+        req_q = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/report?run_dir={rel_run_dir}&token={token}"
+        )
+        try:
+            urllib.request.urlopen(req_q, timeout=5)
+            assert False, "expected 401 for query-token report request"
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 401
+
+        # Main UI page: token in the fragment, shell served without a token,
+        # and report wiring is tokenless.
+        req_page = urllib.request.Request(f"http://127.0.0.1:{port}/#token={token}")
         with urllib.request.urlopen(req_page, timeout=5) as resp:
             page_html = resp.read().decode("utf-8")
             assert "/api/report" in page_html
             assert "View report" in page_html
             assert "View one-page report" in page_html
+            assert "&token=" not in page_html
     finally:
         srv.shutdown()
         srv.server_close()

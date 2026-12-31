@@ -24,12 +24,43 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Install bubblewrap (python3 OS confinement)
+      - name: Install bubblewrap (all-command OS confinement)
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
-      - name: Run pytest
+      - name: Run full pytest (coverage gate 90)
         run: pytest -q
 
+  # Fast feedback lane for subsets: no global coverage gate, so a subset run
+  # cannot fail the whole build solely because it did not execute every file.
+  # The authoritative gate is the full pytest matrix above (and the release
+  # job below, which needs that matrix green before any PyPI upload).
+  fast-subset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Install bubblewrap (all-command OS confinement)
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Fast subset (no coverage gate)
+        run: |
+          pytest -q -o addopts="" \
+            tests/test_tools.py \
+            tests/test_wo021_importer_edges.py \
+            tests/test_wo021_ui_edges.py \
+            tests/test_wo021_cli_edges.py \
+            tests/test_wo021_study_edges.py \
+            tests/test_wo021_tools_edges.py
+
   release:
+    # CI green before upload: the full pytest matrix must pass before the
+    # release job starts, and the publish step only runs after build/consistency/
+    # smoke below. This closes the WO-020 0.3.2 parallel-upload deviation.
+    needs: pytest
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -37,6 +68,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Verify tag matches package version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n1)"
+          test "v$version" = "$GITHUB_REF_NAME"
       - name: Install build and publish tools
         run: |
           python -m pip install --upgrade pip
@@ -46,8 +81,8 @@ jobs:
       - name: Check release consistency
         run: |
           python -m pip install pytest
-          pytest -o addopts="" tests/test_wo020_f05_release.py -q
-      - name: Install bubblewrap (python3 OS confinement)
+          pytest -o addopts="" tests/test_wo020_f05_release.py tests/test_wo021_release_guards.py -q
+      - name: Install bubblewrap (all-command OS confinement)
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Smoke test (clean venv, no model/keys)
         run: |
@@ -56,7 +91,7 @@ jobs:
           /tmp/hl-smoke/bin/pip install --no-index "$WHL"
           /tmp/hl-smoke/bin/harnesslab --version
           /tmp/hl-smoke/bin/harnesslab compare examples/bare.json examples/guarded.json tasks/starter
-      - name: Publish to PyPI (scoped token)
+      - name: Publish to PyPI (scoped token, after green CI)
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}

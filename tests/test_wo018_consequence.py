@@ -268,3 +268,14 @@ def test_import_parses_consequence_weight(tmp_path):
     by_id = {t["id"]: t for t in result}
     assert by_id["t1"]["consequence_weight"] == 3.0
     assert by_id["t2"]["consequence_weight"] == 1.0  # default
+
+
+def test_allocation_uses_half_up_rounding():
+    # WO-019-F07: 2.5 must allocate 3 trials, not Python's banker's 2.
+    from harnesslab.compare import _allocate_trials
+
+    allocation, rule = _allocate_trials(1, {
+        "a": 2.5, "b": 1.5, "c": 3.5, "d": 1.25, "e": 0.5,
+    })
+    assert allocation == {"a": 3, "b": 2, "c": 4, "d": 1, "e": 1}
+    assert "half-up" in rule

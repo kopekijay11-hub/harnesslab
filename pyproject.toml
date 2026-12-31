@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "harnesslab-workbench"
-version = "0.3.3"
+version = "0.3.4"
 description = "Local workbench for harness engineering: define a harness, run tasks through it, compare versions."
 readme = "README.md"
 license = "MIT"
@@ -43,4 +43,4 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "src"]
-addopts = ["--cov=harnesslab", "--cov-fail-under=84"]
+addopts = ["--cov=harnesslab", "--cov-fail-under=90"]
